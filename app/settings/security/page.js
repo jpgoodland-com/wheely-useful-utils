@@ -77,12 +77,12 @@ export default function SecuritySettingsPage() {
 
   return (
     <div>
-      <nav className="breadcrumb">
+      <nav className="breadcrumb" aria-label="Breadcrumb">
         <Link href="/dashboard">Dashboard</Link>
-        <ChevronRight size={14} className="separator" />
+        <ChevronRight size={14} className="separator" aria-hidden="true" />
         <Link href="/settings">Settings</Link>
-        <ChevronRight size={14} className="separator" />
-        <span>Security</span>
+        <ChevronRight size={14} className="separator" aria-hidden="true" />
+        <span aria-current="page">Security</span>
       </nav>
 
       <div className="page-header">
@@ -109,7 +109,7 @@ export default function SecuritySettingsPage() {
             {sessions.map((s) => (
               <li
                 key={s.id}
-                style={{ display: "flex", flexWrap: "wrap", gap: "0.75rem", justifyContent: "space-between", alignItems: "center", borderTop: "1px solid var(--border-color, rgba(127,127,127,0.25))", paddingTop: "0.75rem" }}
+                style={{ display: "flex", flexWrap: "wrap", gap: "0.75rem", justifyContent: "space-between", alignItems: "center", borderTop: "1px solid var(--border-color, rgb(var(--mid-rgb) / 0.25))", paddingTop: "0.75rem" }}
               >
                 <div>
                   <strong>{describeAgent(s.userAgent)}</strong>

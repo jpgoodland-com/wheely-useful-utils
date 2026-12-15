@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getSession } from "@/lib/session";
 import { decodeCursor, encodeCursor, listAudit } from "@/lib/audit";
+import { logError } from "@/lib/errorLog";
 
 /** GET /api/auth/activity?cursor=: the signed-in user's own security events. */
 export async function GET(req) {
@@ -15,7 +16,7 @@ export async function GET(req) {
       { headers: { "Cache-Control": "no-store" } }
     );
   } catch (e) {
-    console.error("Activity list error:", e?.message);
+    logError("activity_list_failed", e);
     return NextResponse.json({ error: "Internal Error" }, { status: 500 });
   }
 }

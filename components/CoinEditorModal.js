@@ -1,11 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useRef, useState } from "react";
 import { CoinFlipper } from "@/components/CoinFlipper";
 import { processImageFile } from "@/lib/clientImage";
 import { PRESETS } from "@/lib/coinConstants";
 import { X, Upload, Check, Sparkles, AlertCircle } from "lucide-react";
 import styles from "./CoinEditorModal.module.css";
+import { useDialog } from "./useDialog";
 
 export function CoinEditorModal({
   config,
@@ -20,6 +21,9 @@ export function CoinEditorModal({
   const [form, setForm] = useState(config);
   const [localError, setLocalError] = useState("");
   const [previewRotation, setPreviewRotation] = useState(0);
+  const titleId = useId();
+  const dialogRef = useRef(null);
+  useDialog(dialogRef, onClose);
 
   const togglePreviewSide = () => {
     setPreviewRotation((prev) => (prev % 360 === 0 ? prev + 180 : prev + 180));
@@ -82,12 +86,26 @@ export function CoinEditorModal({
   const displayError = localError || error;
 
   return (
-    <div className={styles.overlay} onClick={onClose}>
-      <div className={styles.modal} onClick={(e) => e.stopPropagation()}>
+    // Clicking the backdrop is a mouse shortcut; keyboard users have Escape.
+    // eslint-disable-next-line jsx-a11y/no-static-element-interactions
+    <div
+      className={styles.overlay}
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        ref={dialogRef}
+        className={styles.modal}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+      >
         {/* Header */}
         <div className={styles.header}>
           <div>
-            <h3 className={styles.title}>Create Custom Coin</h3>
+            <h3 id={titleId} className={styles.title}>Create Custom Coin</h3>
             <p className={styles.subtitle}>
               Personalize colors, rim style, and faces with live interactive preview.
             </p>
@@ -139,10 +157,10 @@ export function CoinEditorModal({
               {activeTab === "style" && (
                 <>
                   {/* Template quick picks */}
-                  <div>
-                    <label style={{ fontSize: "0.85rem", color: "var(--text-muted)" }}>
+                  <div role="group" aria-labelledby="coin-template-label">
+                    <span id="coin-template-label" style={{ fontSize: "0.85rem", color: "var(--text-muted)" }}>
                       Start from a template (optional)
-                    </label>
+                    </span>
                     <div className={styles.templateChips}>
                       {PRESETS.map((p) => (
                         <button
@@ -151,7 +169,7 @@ export function CoinEditorModal({
                           className={styles.templateChip}
                           onClick={() => handleApplyPresetTemplate(p)}
                         >
-                          <Sparkles size={12} style={{ display: "inline", marginRight: "4px" }} />
+                          <Sparkles size={12} aria-hidden="true" style={{ display: "inline", marginRight: "4px" }} />
                           {p.name}
                         </button>
                       ))}
@@ -160,10 +178,11 @@ export function CoinEditorModal({
 
                   {/* Coin Name */}
                   <div>
-                    <label style={{ fontSize: "0.85rem", color: "var(--text-muted)" }}>
+                    <label htmlFor="coin-name" style={{ fontSize: "0.85rem", color: "var(--text-muted)" }}>
                       Coin Name (max 30 characters)
                     </label>
                     <input
+                      id="coin-name"
                       type="text"
                       className="form-input"
                       value={form.name}
@@ -176,10 +195,11 @@ export function CoinEditorModal({
 
                   {/* Style Variant */}
                   <div>
-                    <label style={{ fontSize: "0.85rem", color: "var(--text-muted)" }}>
+                    <label htmlFor="coin-style" style={{ fontSize: "0.85rem", color: "var(--text-muted)" }}>
                       Rim &amp; Edge Style
                     </label>
                     <select
+                      id="coin-style"
                       className="form-input"
                       value={form.style}
                       onChange={(e) => setForm({ ...form, style: e.target.value })}
@@ -191,16 +211,17 @@ export function CoinEditorModal({
                   </div>
 
                   {/* Colors */}
-                  <div>
-                    <label style={{ fontSize: "0.85rem", color: "var(--text-muted)", marginBottom: "0.5rem", display: "block" }}>
+                  <div role="group" aria-labelledby="coin-colors-label">
+                    <span id="coin-colors-label" style={{ fontSize: "0.85rem", color: "var(--text-muted)", marginBottom: "0.5rem", display: "block" }}>
                       Palette &amp; Rim Colors
-                    </label>
+                    </span>
                     <div className={styles.colorGrid}>
                       <div className={styles.colorPickerBox}>
                         <span style={{ fontSize: "0.8rem", color: "var(--text-muted)" }}>Heads Background</span>
                         <div className={styles.colorInputWrapper}>
                           <input
                             type="color"
+                            aria-label="Heads Background colour"
                             value={form.headsColor}
                             onChange={(e) => setForm({ ...form, headsColor: e.target.value })}
                           />
@@ -213,6 +234,7 @@ export function CoinEditorModal({
                         <div className={styles.colorInputWrapper}>
                           <input
                             type="color"
+                            aria-label="Tails Background colour"
                             value={form.tailsColor}
                             onChange={(e) => setForm({ ...form, tailsColor: e.target.value })}
                           />
@@ -225,6 +247,7 @@ export function CoinEditorModal({
                         <div className={styles.colorInputWrapper}>
                           <input
                             type="color"
+                            aria-label="Coin Rim Accent colour"
                             value={form.rimColor}
                             onChange={(e) => setForm({ ...form, rimColor: e.target.value })}
                           />

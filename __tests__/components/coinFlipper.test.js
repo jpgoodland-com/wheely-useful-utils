@@ -201,3 +201,51 @@ describe("CoinFlipper toss", () => {
     expect(angles(container)).toEqual([180]);
   });
 });
+
+// At rest the turned-away face is hidden with a class instead of
+// relying on backface-visibility, which some WebKit builds ignore.
+describe("CoinFlipper rest face", () => {
+  const coins = (container) => [...container.querySelectorAll('[data-part="coin"]')];
+
+  it("hides tails at rest before any toss", () => {
+    const { container } = render(<CoinFlipper count={2} />);
+    for (const el of coins(container)) {
+      expect(el).toHaveClass("restHeads");
+      expect(el).not.toHaveClass("restTails");
+    }
+  });
+
+  it("switches to the landed face after a toss settles", async () => {
+    const ref = createRef();
+    const { container } = render(<CoinFlipper ref={ref} count={2} />);
+    let done;
+    act(() => {
+      done = ref.current.toss(["tails", "heads"]);
+    });
+    await landAll();
+    await act(() => done);
+    const [first, second] = coins(container);
+    expect(first).toHaveClass("restTails");
+    expect(first).not.toHaveClass("restHeads");
+    expect(second).toHaveClass("restHeads");
+    expect(second).not.toHaveClass("restTails");
+  });
+
+  it("shows both faces while flipping so they turn together", () => {
+    const { container } = render(<CoinFlipper count={2} isFlipping />);
+    for (const el of coins(container)) {
+      expect(el).not.toHaveClass("restHeads");
+      expect(el).not.toHaveClass("restTails");
+    }
+  });
+
+  it("leaves the editor's manual preview to backface-visibility", () => {
+    for (const rotation of [0, 180]) {
+      const { container, unmount } = render(<CoinFlipper rotation={rotation} />);
+      const [el] = coins(container);
+      expect(el).not.toHaveClass("restHeads");
+      expect(el).not.toHaveClass("restTails");
+      unmount();
+    }
+  });
+});

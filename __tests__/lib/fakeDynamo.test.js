@@ -1,4 +1,4 @@
-import { GetCommand, PutCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { GetCommand, PutCommand, QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { createFakeDynamo } from "@/__tests__/helpers/fakeDynamo";
 
 const T = "T";
@@ -84,5 +84,27 @@ describe("fakeDynamo conditions", () => {
   it("throws on unsupported conditions", async () => {
     await expect(db.send(new PutCommand({ TableName: T, Item: { PK: "a" }, ConditionExpression: "size(x) > :n" })))
       .rejects.toThrow(/unsupported condition/);
+  });
+});
+
+describe("fakeDynamo queries", () => {
+  it("filters by hash and PK prefix, sorted by PK", async () => {
+    for (const PK of ["ORGMEMBER#o1#b", "ORGINVITE#x", "ORGMEMBER#o1#a", "ORGMEMBER#o2#c"]) db.put(T, { PK, orgId: PK.includes("o2") ? "o2" : "o1" });
+    const res = await db.send(new QueryCommand({
+      TableName: T, IndexName: "OrgIdIndex",
+      KeyConditionExpression: "orgId = :o AND begins_with(PK, :p)",
+      ExpressionAttributeValues: { ":o": "o1", ":p": "ORGMEMBER#" },
+    }));
+    expect(res.Items.map((i) => i.PK)).toEqual(["ORGMEMBER#o1#a", "ORGMEMBER#o1#b"]);
+  });
+
+  it("supports a less-than condition", async () => {
+    db.put(T, { PK: "i", uses: 1 });
+    const bump = () => db.send(new UpdateCommand({
+      TableName: T, Key: { PK: "i" }, UpdateExpression: "ADD uses :one",
+      ConditionExpression: "uses < :max", ExpressionAttributeValues: { ":one": 1, ":max": 2 },
+    }));
+    await bump();
+    await expect(bump()).rejects.toMatchObject({ name: "ConditionalCheckFailedException" });
   });
 });

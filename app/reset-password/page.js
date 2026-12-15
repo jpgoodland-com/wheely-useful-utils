@@ -26,7 +26,7 @@ function ResetPasswordContent() {
     return (
       <div style={{ display: "flex", justifyContent: "center", alignItems: "center", flex: 1, padding: "2rem" }}>
         <div className="glass-panel text-center" style={{ width: "100%", maxWidth: "440px", padding: "3rem 2rem" }}>
-          <XCircle size={64} color="var(--accent-pink)" style={{ marginBottom: "1rem" }} />
+          <XCircle size={64} style={{ color: "var(--accent-pink)", marginBottom: "1rem" }} />
           <h2 style={{ color: "var(--accent-pink)" }}>Invalid Reset Link</h2>
           <p style={{ margin: "1rem 0 2rem" }}>This password reset link is missing required parameters.</p>
           <Link href="/forgot-password" className="btn btn-primary" style={{ display: "inline-flex" }}>
@@ -81,8 +81,8 @@ function ResetPasswordContent() {
     return (
       <div style={{ display: "flex", justifyContent: "center", alignItems: "center", flex: 1, padding: "2rem" }}>
         <div className="glass-panel text-center" style={{ width: "100%", maxWidth: "440px", padding: "3rem 2rem", display: "flex", flexDirection: "column", alignItems: "center" }}>
-          <CheckCircle size={64} color="#10b981" style={{ marginBottom: "1rem" }} />
-          <h2 style={{ color: "#10b981" }}>Password Updated!</h2>
+          <CheckCircle size={64} style={{ color: "var(--success)", marginBottom: "1rem" }} />
+          <h2 style={{ color: "var(--success)" }}>Password Updated!</h2>
           <p style={{ margin: "1rem 0 2rem" }}>Your password has been reset successfully. Redirecting you to login...</p>
           <Link href="/login" className="btn btn-primary" style={{ display: "inline-flex" }}>
             Go to Login
@@ -99,7 +99,7 @@ function ResetPasswordContent() {
           <div style={{
             display: "inline-flex", alignItems: "center", justifyContent: "center",
             width: "48px", height: "48px", borderRadius: "12px",
-            background: "rgba(59,130,246,0.12)", marginBottom: "1rem",
+            background: "rgb(var(--accent-rgb) / 0.12)", marginBottom: "1rem",
           }}>
             <KeyRound size={24} style={{ color: "var(--accent-blue)" }} />
           </div>
@@ -132,14 +132,14 @@ function ResetPasswordContent() {
               autoComplete="new-password"
             />
             {confirmPassword && newPassword !== confirmPassword && (
-              <span className="form-error" style={{ fontSize: "0.8rem", marginTop: "0.25rem" }}>
+              <span className="form-error" role="alert" style={{ fontSize: "0.8rem", marginTop: "0.25rem" }}>
                 Passwords do not match
               </span>
             )}
           </div>
 
           {clientErrors.length > 0 && (
-            <div className="form-error mb-4">
+            <div className="form-error mb-4" role="alert">
               <ul style={{ margin: 0, paddingLeft: "1.25rem" }}>
                 {clientErrors.map((e) => <li key={e}>{e}</li>)}
               </ul>
@@ -147,7 +147,7 @@ function ResetPasswordContent() {
           )}
 
           {errorMsg && (
-            <div className="form-error mb-4">
+            <div className="form-error mb-4" role="alert">
               {errorMsg}{" "}
               {errorMsg.toLowerCase().includes("expired") && (
                 <Link href="/forgot-password" style={{ color: "var(--accent-blue)" }}>

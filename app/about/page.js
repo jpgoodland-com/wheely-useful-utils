@@ -1,7 +1,7 @@
 import Link from "next/link";
 
 export const metadata = {
-  title: "About | Wheely Useful Utils!",
+  title: "About",
   description: "About the Wheely Useful Utils! project",
 };
 
@@ -50,13 +50,12 @@ export default function AboutPage() {
           </section>
 
           <section>
-            <h2 style={headingStyle}>Your Data and Zero Data Retention</h2>
+            <h2 style={headingStyle}>Your Data and Data Retention</h2>
             <p>
-              The app follows a <strong>Zero Data Retention (ZDR)</strong> approach: it stores only what it needs to
-              run the tools you use, and deleting your account removes your data immediately, with no backups or
-              archived copies kept. See the{" "}
+              The app stores only what it needs to run the tools you use. Deleting your account removes your data from
+              the live databases immediately; encrypted backups expire within 35 days. See the{" "}
               <Link href="/privacy" style={linkStyle}>Privacy Policy</Link> for full details, including the{" "}
-              <Link href="/privacy#zero-data-retention" style={linkStyle}>Zero Data Retention</Link> section.
+              <Link href="/privacy#data-retention" style={linkStyle}>Data Retention</Link> section.
             </p>
           </section>
 

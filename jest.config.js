@@ -10,7 +10,7 @@ const config = {
   // `npm run test:coverage` (CI) fails below these. Global numbers are the
   // baseline when this was added, so coverage can only go up; the security
   // modules (sessions, MFA, crypto, OAuth, audit, CSRF/CSP, rate limits,
-  // tokens) must stay near-complete.
+  // tokens, usage metrics) must stay near-complete.
   collectCoverageFrom: ['{app,lib,components}/**/*.js', 'proxy.js'],
   coverageThreshold: {
     global: { statements: 71, branches: 61, functions: 63, lines: 72 },
@@ -19,8 +19,16 @@ const config = {
         './lib/sessions/', './lib/mfa/', './lib/crypto/', './lib/users/',
         './lib/audit.js', './lib/csrf.js', './lib/csp.js', './lib/sharedRateLimit.js',
         './lib/tokens.js', './lib/clientIp.js', './lib/session.js', './lib/oauth.js',
+        './lib/metrics.js', './lib/metricsCatalog.js', './lib/metricsRead.js', './lib/metricsReport.js',
       ].map((p) => [p, { statements: 95, branches: 85, functions: 95, lines: 95 }])
     ),
+    // Organization access control: the remaining gaps are rethrows of
+    // unexpected DynamoDB errors.
+    './lib/orgs/': { statements: 92, branches: 85, functions: 95, lines: 95 },
+    './lib/dynamo/': { statements: 92, branches: 85, functions: 90, lines: 95 },
+    // Sharing and access resolution.
+    './lib/access/': { statements: 95, branches: 84, functions: 95, lines: 95 },
+    './lib/wheels/': { statements: 95, branches: 85, functions: 95, lines: 95 },
   },
   moduleNameMapper: {
     '^@/(.*)$': '<rootDir>/$1',

@@ -20,8 +20,8 @@ function readTfFile(filename) {
  * @param {string} resourceType
  * @returns {Array<{ name: string, content: string }>}
  */
-function getResourceBlocks(content, resourceType) {
-  const regex = new RegExp(`resource\\s+"${resourceType}"\\s+"([^"]+)"\\s*\\{`, 'g')
+function getResourceBlocks(content, resourceType, keyword = 'resource') {
+  const regex = new RegExp(`${keyword}\\s+"${resourceType}"\\s+"([^"]+)"\\s*\\{`, 'g')
   const results = []
   let match
 
@@ -60,7 +60,34 @@ function getResourceBlock(content, resourceType, resourceName) {
   return found ? found.content : null
 }
 
+/**
+ * Extracts a single data source block: data "<type>" "<name>" { ... }
+ * @param {string} content
+ * @param {string} dataType
+ * @param {string} dataName
+ * @returns {string|null}
+ */
+function getDataBlock(content, dataType, dataName) {
+  const found = getResourceBlocks(content, dataType, 'data').find((b) => b.name === dataName)
+  return found ? found.content : null
+}
+
+/**
+ * Drops whole-line `#` and `//` comments, so an assertion can't be satisfied
+ * by a commented-out attribute. Works for HCL and YAML.
+ * @param {string} content
+ * @returns {string}
+ */
+function stripLineComments(content) {
+  return content
+    .split('\n')
+    .filter((line) => !/^\s*(#|\/\/)/.test(line))
+    .join('\n')
+}
+
 module.exports = {
+  getDataBlock,
+  stripLineComments,
   TERRAFORM_DIR,
   readTfFile,
   getResourceBlocks,

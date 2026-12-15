@@ -4,7 +4,6 @@
 
 aws_region = "us-west-2"
 app_name   = "wheel-app"
-image_tag  = "latest"
 
 task_cpu    = 256
 task_memory = 512
@@ -16,3 +15,7 @@ desired_count = 2
 # Custom domain configuration (optional)
 # domain         = "wheel-app.example.com"
 # hosted_zone_id = "Z0123456789EXAMPLE"
+
+# GitHub repository (owner/repo) allowed to deploy through the OIDC role.
+# terraform.yml sets this from the repository it runs in.
+# github_repository = "your-org/wheely-useful-utils"

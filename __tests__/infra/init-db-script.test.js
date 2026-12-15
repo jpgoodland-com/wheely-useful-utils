@@ -3,12 +3,12 @@ const path = require('path')
 const { spawn } = require('child_process')
 
 // Runs scripts/init-db.mjs as docker compose and the e2e setup do, against a
-// minimal fake of the two DynamoDB calls it makes.
+// minimal fake of the DynamoDB calls it makes.
 
 const SCRIPT = path.resolve(__dirname, '../../scripts/init-db.mjs')
-const APP_TABLES = ['WheelApp_Users', 'WheelApp_Wheels', 'WheelApp_CoinFlip', 'WheelApp_CapacityPlans', 'WheelApp_Audit']
+const APP_TABLES = ['WheelApp_Users', 'WheelApp_Wheels', 'WheelApp_CoinFlip', 'WheelApp_CapacityPlans', 'WheelApp_Audit', 'WheelApp_Orgs', 'WheelApp_Access', 'WheelApp_Metrics']
 
-function runInitDb(endpoint, extraEnv = {}) {
+function runInitDb(endpoint, extraEnv = {}, onStdout = () => {}) {
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [SCRIPT], {
       env: {
@@ -24,15 +24,22 @@ function runInitDb(endpoint, extraEnv = {}) {
     })
     let stdout = ''
     let stderr = ''
-    child.stdout.on('data', (chunk) => (stdout += chunk))
+    child.stdout.on('data', (chunk) => {
+      stdout += chunk
+      onStdout(stdout)
+    })
     child.stderr.on('data', (chunk) => (stderr += chunk))
     child.on('close', (code) => resolve({ code, stdout, stderr }))
   })
 }
 
-/** Fake DynamoDB: answers ListTables and records CreateTable calls. */
+/**
+ * Fake DynamoDB: answers ListTables and DescribeTable, and records
+ * CreateTable and UpdateTable calls. `existingTables` start without GSIs.
+ */
 function fakeDynamo(existingTables = []) {
   const created = []
+  const updated = []
   const server = http.createServer((req, res) => {
     let body = ''
     req.on('data', (chunk) => (body += chunk))
@@ -45,13 +52,22 @@ function fakeDynamo(existingTables = []) {
         const input = JSON.parse(body)
         created.push(input)
         res.end(JSON.stringify({ TableDescription: { TableName: input.TableName, TableStatus: 'ACTIVE' } }))
+      } else if (op === 'DescribeTable') {
+        const { TableName } = JSON.parse(body)
+        const table = created.find((t) => t.TableName === TableName)
+        const added = updated.filter((u) => u.TableName === TableName).flatMap((u) => u.GlobalSecondaryIndexUpdates.map((g) => g.Create))
+        res.end(JSON.stringify({ Table: { TableName, TableStatus: 'ACTIVE', GlobalSecondaryIndexes: [...(table?.GlobalSecondaryIndexes || []), ...added] } }))
+      } else if (op === 'UpdateTable') {
+        const input = JSON.parse(body)
+        updated.push(input)
+        res.end(JSON.stringify({ TableDescription: { TableName: input.TableName, TableStatus: 'UPDATING' } }))
       } else {
         res.statusCode = 400
         res.end(JSON.stringify({ __type: 'UnknownOperationException' }))
       }
     })
   })
-  return { server, created }
+  return { server, created, updated }
 }
 
 function listen(server, port = 0) {
@@ -86,7 +102,22 @@ describe('scripts/init-db.mjs', () => {
   })
 
   it('is idempotent: creates nothing when the tables already exist', async () => {
-    const { server, created } = fakeDynamo(APP_TABLES)
+    const { server, created, updated } = fakeDynamo()
+    servers.push(server)
+    const port = await listen(server)
+    await runInitDb(`http://127.0.0.1:${port}`)
+
+    const before = created.length
+    const { code, stdout } = await runInitDb(`http://127.0.0.1:${port}`)
+
+    expect(code).toBe(0)
+    expect(created).toHaveLength(before)
+    expect(updated).toHaveLength(0)
+    expect(stdout).toContain('Database initialized.')
+  })
+
+  it('adds an index that an existing table is missing', async () => {
+    const { server, created, updated } = fakeDynamo(APP_TABLES)
     servers.push(server)
     const port = await listen(server)
 
@@ -94,21 +125,26 @@ describe('scripts/init-db.mjs', () => {
 
     expect(code).toBe(0)
     expect(created).toHaveLength(0)
-    expect(stdout).toContain('Database initialized.')
+    expect(updated).toEqual([expect.objectContaining({
+      TableName: 'WheelApp_CoinFlip',
+      GlobalSecondaryIndexUpdates: [{ Create: expect.objectContaining({ IndexName: 'OwnerIdIndex', KeySchema: [{ AttributeName: 'ownerId', KeyType: 'HASH' }] }) }],
+    })])
+    expect(stdout).toContain('Adding OwnerIdIndex to WheelApp_CoinFlip...')
   })
 
   it('waits for DynamoDB to start accepting connections instead of failing', async () => {
     const port = await unusedPort()
     const { server, created } = fakeDynamo()
     servers.push(server)
-    // Nothing is listening yet; start the fake after the script's first attempt.
+    // Nothing is listening yet. Start the fake once the script reports its
+    // first failed attempt, not after a fixed delay: a slow script start under
+    // load would otherwise find the fake already up and skip the retry.
     let started
-    const timer = setTimeout(() => (started = listen(server, port)), 300)
+    const onStdout = (out) => {
+      if (!started && out.includes('(1/5)')) started = listen(server, port)
+    }
 
-    const { code, stdout } = await runInitDb(`http://127.0.0.1:${port}`, { INIT_DB_ATTEMPTS: '5' })
-    // If the script gave up before the fake started, don't leave it to start
-    // after afterEach and keep Jest alive.
-    clearTimeout(timer)
+    const { code, stdout } = await runInitDb(`http://127.0.0.1:${port}`, { INIT_DB_ATTEMPTS: '5' }, onStdout)
     await started
 
     expect(code).toBe(0)

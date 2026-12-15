@@ -1,7 +1,7 @@
 .overlay {
   position: fixed;
   inset: 0;
-  background: rgba(4, 7, 15, 0.82);
+  background: rgb(var(--backdrop-rgb) / 0.82);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
   display: flex;
@@ -26,10 +26,10 @@
   max-height: 90vh;
   display: flex;
   flex-direction: column;
-  background: rgba(15, 23, 42, 0.97);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgb(var(--surface-rgb) / 0.97);
+  border: 1px solid rgb(var(--tint-rgb) / 0.12);
   border-radius: 24px;
-  box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.7), 0 0 60px rgba(59, 130, 246, 0.15);
+  box-shadow: 0 25px 50px -12px rgb(var(--shade-rgb) / 0.7), 0 0 60px rgb(var(--accent-rgb) / 0.15);
   overflow: hidden;
   animation: slideUp 0.25s cubic-bezier(0.16, 1, 0.3, 1);
 }
@@ -67,8 +67,8 @@
   justify-content: space-between;
   gap: 1rem;
   padding: 1.25rem 1.75rem;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-  background: rgba(255, 255, 255, 0.02);
+  border-bottom: 1px solid rgb(var(--tint-rgb) / 0.08);
+  background: rgb(var(--tint-rgb) / 0.02);
 }
 
 .title {
@@ -99,7 +99,7 @@
 
 .closeBtn:hover,
 .closeBtn:focus-visible {
-  background: rgba(255, 255, 255, 0.08);
+  background: rgb(var(--tint-rgb) / 0.08);
   color: var(--text-main);
 }
 
@@ -116,8 +116,8 @@
   gap: 0.75rem;
   flex-wrap: wrap;
   padding: 1rem 1.75rem;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
-  background: rgba(255, 255, 255, 0.02);
+  border-top: 1px solid rgb(var(--tint-rgb) / 0.08);
+  background: rgb(var(--tint-rgb) / 0.02);
 }
 
 @media (max-width: 480px) {

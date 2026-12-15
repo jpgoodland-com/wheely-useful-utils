@@ -6,6 +6,7 @@ import { buildWorkbook } from "@/lib/capacity/xlsx";
 import { nowUtcIso } from "@/lib/capacity/dates";
 import { errorResponse, planIdFrom, requireSession } from "@/lib/capacity/http";
 import { memberNames } from "@/lib/capacity/views";
+import { recordMetric } from "@/lib/metrics";
 
 const XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
@@ -36,6 +37,7 @@ export async function GET(req, { params }) {
 
     const suffix = format === "csv" && view === "daily" ? "-daily" : "";
     const fileName = exportFileName(plan, from, to, format).replace(`.${format}`, `${suffix}.${format}`);
+    void recordMetric("capacity.exported", { userId: session.userId });
     return new Response(body, {
       status: 200,
       headers: {

@@ -29,8 +29,8 @@
 
 .card:hover {
   transform: translateY(-4px);
-  box-shadow: 0 0 60px rgba(59, 130, 246, 0.25);
-  border-color: rgba(255, 255, 255, 0.15);
+  box-shadow: 0 0 60px rgb(var(--accent-rgb) / 0.25);
+  border-color: rgb(var(--tint-rgb) / 0.15);
 }
 
 .card.comingSoon {

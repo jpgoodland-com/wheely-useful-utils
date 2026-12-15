@@ -4,6 +4,7 @@ import { ScanCommand } from "@aws-sdk/lib-dynamodb";
 import { getSession } from "@/lib/session";
 import { checkRateLimit } from "@/lib/rateLimit";
 import { getClientIp } from "@/lib/clientIp";
+import { logError } from "@/lib/errorLog";
 
 export async function GET(req) {
   try {
@@ -80,7 +81,7 @@ export async function GET(req) {
 
     return NextResponse.json(matches);
   } catch (error) {
-    console.error("User search error:", error);
+    logError("user_search_failed", error);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
 }

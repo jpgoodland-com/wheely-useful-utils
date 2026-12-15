@@ -1,0 +1,381 @@
+{
+  "version": 1,
+  "fullLabel": "ci:full",
+  "areas": {
+    "docs": {
+      "description": "Documentation and license files with no runtime, build, test, or infra impact",
+      "runJest": false,
+      "integration": [],
+      "e2e": [],
+      "patterns": [
+        "README.md",
+        "AGENTS.md",
+        "CLAUDE.md",
+        "LICENSE",
+        "docs/**",
+        "e2e/README.md"
+      ]
+    },
+    "terraform": {
+      "description": "Terraform infrastructure definitions and Terraform Jest verification tests",
+      "runJest": true,
+      "integration": [],
+      "e2e": [],
+      "patterns": [
+        "terraform/**",
+        "__tests__/infra/terraform-*.test.js",
+        "__tests__/infra/helpers/tfHelper.js"
+      ]
+    },
+    "wheel": {
+      "description": "Wheel show spinner, host configs, and wheel sharing routes",
+      "runJest": true,
+      "integration": [
+        "__tests__/integration/access-dynamodb.test.js",
+        "__tests__/integration/migrate-sharing.test.js"
+      ],
+      "e2e": [
+        "e2e/wheel.spec.js"
+      ],
+      "patterns": [
+        "app/features/wheel/**",
+        "app/wheel/**",
+        "app/api/wheels/**",
+        "components/WheelSpinner.js",
+        "components/WheelSpinner.module.css",
+        "lib/wheel/**",
+        "lib/wheels/**",
+        "public/hosts/**",
+        "e2e/wheel.spec.js"
+      ]
+    },
+    "coin-flip": {
+      "description": "Coin flip feature, custom coin storage, and image sanitization",
+      "runJest": true,
+      "integration": [
+        "__tests__/integration/coin-dynamodb.test.js"
+      ],
+      "e2e": [
+        "e2e/coin-flip.spec.js"
+      ],
+      "patterns": [
+        "app/features/coin-flip/**",
+        "app/api/coin-flip/**",
+        "components/CoinFlipper.js",
+        "components/CoinFlipper.module.css",
+        "components/CoinEditorModal.js",
+        "components/CoinEditorModal.module.css",
+        "lib/coinConfig.js",
+        "lib/coinConstants.js",
+        "lib/coinFlip.js",
+        "lib/coinHttp.js",
+        "lib/coinStore.js",
+        "lib/coinToss.js",
+        "lib/clientImage.js",
+        "lib/imageSanitize.js",
+        "public/coins/**",
+        "e2e/coin-flip.spec.js",
+        "__tests__/integration/coin-dynamodb.test.js"
+      ]
+    },
+    "capacity": {
+      "description": "Team Capacity Planner pages, components, logic, and store",
+      "runJest": true,
+      "integration": [
+        "__tests__/integration/access-dynamodb.test.js",
+        "__tests__/integration/capacity-dynamodb.test.js"
+      ],
+      "e2e": [
+        "e2e/capacity-planner.spec.js"
+      ],
+      "patterns": [
+        "app/features/capacity-planner/**",
+        "app/api/capacity-plans/**",
+        "components/capacity/**",
+        "components/DeletionDecisionsDialog.js",
+        "lib/capacity/**",
+        "e2e/capacity-planner.spec.js",
+        "__tests__/integration/capacity-dynamodb.test.js"
+      ]
+    },
+    "orgs": {
+      "description": "Organizations, teams, membership, invites, and deletion decisions",
+      "runJest": true,
+      "integration": [
+        "__tests__/integration/orgs-dynamodb.test.js",
+        "__tests__/integration/access-dynamodb.test.js"
+      ],
+      "e2e": [
+        "e2e/orgs.spec.js",
+        "e2e/teams.spec.js"
+      ],
+      "patterns": [
+        "app/orgs/**",
+        "app/settings/organizations/**",
+        "app/api/orgs/**",
+        "app/api/admin/orgs/**",
+        "components/orgs/**",
+        "components/DeletionDecisionsDialog.js",
+        "lib/orgs/**",
+        "e2e/orgs.spec.js",
+        "e2e/teams.spec.js",
+        "__tests__/integration/orgs-dynamodb.test.js"
+      ]
+    },
+    "metrics": {
+      "description": "Usage metrics recording, reporting, admin page, and CLI report",
+      "runJest": true,
+      "integration": [
+        "__tests__/integration/metrics-dynamodb.test.js"
+      ],
+      "e2e": [
+        "e2e/admin-metrics.spec.js"
+      ],
+      "patterns": [
+        "app/settings/admin/metrics/**",
+        "app/api/admin/metrics/**",
+        "lib/metrics.js",
+        "lib/metricsCatalog.js",
+        "lib/metricsRead.js",
+        "lib/metricsReport.js",
+        "scripts/usage-report.mjs",
+        "e2e/admin-metrics.spec.js",
+        "__tests__/integration/metrics-dynamodb.test.js"
+      ]
+    },
+    "auth": {
+      "description": "Auth flows, MFA, sessions UI, account/admin settings, and audit activity",
+      "runJest": true,
+      "integration": [
+        "__tests__/integration/auth-dynamodb.test.js"
+      ],
+      "e2e": [
+        "e2e/auth.spec.js",
+        "e2e/sessions.spec.js",
+        "e2e/session-timeout.spec.js",
+        "e2e/mfa.spec.js",
+        "e2e/audit.spec.js",
+        "e2e/security-headers.spec.js"
+      ],
+      "patterns": [
+        "app/login/**",
+        "app/signup/**",
+        "app/forgot-password/**",
+        "app/reset-password/**",
+        "app/verify/**",
+        "app/settings/account/**",
+        "app/settings/security/**",
+        "app/settings/admin/page.js",
+        "app/settings/admin/layout.js",
+        "app/api/auth/**",
+        "app/api/admin/audit/**",
+        "app/api/admin/invite/**",
+        "app/api/admin/users/**",
+        "app/api/users/**",
+        "components/AuditLog.js",
+        "components/DeletionDecisionsDialog.js",
+        "components/MfaSettings.js",
+        "components/PasswordInput.js",
+        "components/PasswordStrengthIndicator.js",
+        "components/SecurityActivity.js",
+        "components/SocialLoginButtons.js",
+        "lib/email.js",
+        "lib/mfa/**",
+        "lib/password.js",
+        "e2e/auth.spec.js",
+        "e2e/sessions.spec.js",
+        "e2e/session-timeout.spec.js",
+        "e2e/mfa.spec.js",
+        "e2e/audit.spec.js",
+        "__tests__/integration/auth-dynamodb.test.js"
+      ]
+    },
+    "appearance": {
+      "description": "Theme switching and appearance preferences",
+      "runJest": true,
+      "integration": [],
+      "e2e": [
+        "e2e/theme.spec.js",
+        "e2e/a11y.spec.js"
+      ],
+      "patterns": [
+        "app/settings/appearance/**",
+        "lib/theme.js",
+        "lib/themeShared.js",
+        "e2e/theme.spec.js"
+      ]
+    },
+    "dashboard": {
+      "description": "Landing page, dashboard, feature registry, settings index, donate, about, and privacy",
+      "runJest": true,
+      "integration": [],
+      "e2e": [
+        "e2e/dashboard.spec.js",
+        "e2e/a11y.spec.js",
+        "e2e/responsive.spec.js"
+      ],
+      "patterns": [
+        "app/dashboard/**",
+        "app/features/donate/**",
+        "app/about/**",
+        "app/privacy/**",
+        "app/page.js",
+        "app/settings/page.js",
+        "app/settings/layout.js",
+        "components/FeatureCard.js",
+        "components/FeatureCard.module.css",
+        "lib/donation.js",
+        "lib/featureRegistry.js",
+        "e2e/dashboard.spec.js"
+      ]
+    },
+    "e2e-a11y": {
+      "description": "Accessibility e2e spec",
+      "runJest": true,
+      "integration": [],
+      "e2e": [
+        "e2e/a11y.spec.js"
+      ],
+      "patterns": [
+        "e2e/a11y.spec.js"
+      ]
+    },
+    "e2e-responsive": {
+      "description": "Responsive viewport e2e spec",
+      "runJest": true,
+      "integration": [],
+      "e2e": [
+        "e2e/responsive.spec.js"
+      ],
+      "patterns": [
+        "e2e/responsive.spec.js"
+      ]
+    },
+    "e2e-security-headers": {
+      "description": "Security headers e2e spec",
+      "runJest": true,
+      "integration": [],
+      "e2e": [
+        "e2e/security-headers.spec.js"
+      ],
+      "patterns": [
+        "e2e/security-headers.spec.js"
+      ]
+    },
+    "integration-access": {
+      "description": "Access layer DynamoDB Local integration test",
+      "runJest": true,
+      "integration": [
+        "__tests__/integration/access-dynamodb.test.js"
+      ],
+      "e2e": [],
+      "patterns": [
+        "__tests__/integration/access-dynamodb.test.js"
+      ]
+    },
+    "integration-migrate-sharing": {
+      "description": "Sharing migration DynamoDB Local integration test",
+      "runJest": true,
+      "integration": [
+        "__tests__/integration/migrate-sharing.test.js"
+      ],
+      "e2e": [],
+      "patterns": [
+        "__tests__/integration/migrate-sharing.test.js"
+      ]
+    },
+    "jest-only": {
+      "description": "Jest unit, route, component, security, UI, and infra tests (not loaded by integration or Playwright)",
+      "runJest": true,
+      "integration": [],
+      "e2e": [],
+      "patterns": [
+        "__tests__/api/**",
+        "__tests__/components/**",
+        "__tests__/helpers/**",
+        "__tests__/infra/**",
+        "__tests__/lib/**",
+        "__tests__/security/**",
+        "__tests__/ui/**",
+        "__tests__/proxy.test.js"
+      ]
+    },
+    "ci": {
+      "description": "CI workflows, test selection, build/runtime config, dependencies, DB scripts, and e2e harness",
+      "full": true,
+      "patterns": [
+        ".github/workflows/**",
+        "ci/**",
+        "scripts/init-db.mjs",
+        "scripts/migrate-sharing.mjs",
+        "scripts/migrate-usernames.mjs",
+        "Dockerfile",
+        ".dockerignore",
+        "docker-compose.yml",
+        "package.json",
+        "package-lock.json",
+        "patches/**",
+        "next.config.mjs",
+        "jest.config.js",
+        "jest.setup.js",
+        "jsconfig.json",
+        "eslint.config.mjs",
+        "playwright.config.js",
+        "e2e/fixtures.js",
+        "e2e/global-setup.js",
+        "e2e/mfaAdmins.js",
+        "e2e/routes.js"
+      ]
+    },
+    "core": {
+      "description": "Shared app shell, global styles, proxy, DynamoDB, crypto, session/user/OAuth core, access layer, and shared security/UI primitives",
+      "full": true,
+      "patterns": [
+        "proxy.js",
+        "instrumentation.js",
+        "app/layout.js",
+        "app/globals.css",
+        "app/favicon.ico",
+        "app/api/health/**",
+        "app/.well-known/**",
+        "app/api/access/**",
+        "app/auth/mock/**",
+        "components/Modal.js",
+        "components/Modal.module.css",
+        "components/useDialog.js",
+        "components/Navigation.js",
+        "components/SessionTimeoutWarning.js",
+        "components/ReauthDialog.js",
+        "lib/AuthContext.js",
+        "lib/access/**",
+        "lib/crypto/**",
+        "lib/dynamo/**",
+        "lib/dynamodb.js",
+        "lib/session.js",
+        "lib/sessions/**",
+        "lib/users/**",
+        "lib/oauth.js",
+        "lib/csp.js",
+        "lib/csrf.js",
+        "lib/clientIp.js",
+        "lib/rateLimit.js",
+        "lib/audit.js",
+        "lib/tokens.js",
+        "lib/userLookup.js",
+        "lib/sharedRateLimit.js",
+        "lib/requestBody.js",
+        "lib/objectGuard.js",
+        "lib/sanitize.js",
+        "lib/secureRandom.js",
+        "lib/securityLog.js",
+        "lib/errorLog.js",
+        "lib/logSanitize.js",
+        "lib/requestLog.js",
+        "lib/traceContext.js",
+        "lib/url.js",
+        "lib/reducedMotion.js",
+        "public/*.svg"
+      ]
+    }
+  }
+}

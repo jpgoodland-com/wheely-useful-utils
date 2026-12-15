@@ -15,16 +15,21 @@ import { getTrustedBaseUrl } from '@/lib/url'
  *  coin-config  – coin settings:   20 req / 60 s   (image uploads, writes)
  *  capacity-share  – plan members & sharing: 20 req / 60 s (user-identifier probing)
  *  capacity-export – plan CSV/Excel export:  10 req / 60 s (CPU-heavy file generation)
+ *  org-share    – changes to org members, invites, join requests, transfers, teams: 30 req / 60 s
+ *                 (probing, invite spam); reads of those use api-general
  *  api-general  – all other API:  120 req / 60 s   (general DoS)
  *  global       – every request:  300 req / 60 s   (DDoS circuit-breaker)
  */
-const TIERS = {
+// Exported (with getTier) so the tier-limit tests can read the
+// documented limits from this file instead of duplicating them.
+export const TIERS = {
   'auth-mutate': { limit: 10,  windowMs: 60_000 },
   spin:          { limit: 30,  windowMs: 60_000 },
   'coin-toss':   { limit: 60,  windowMs: 60_000 },
   'coin-config': { limit: 20,  windowMs: 60_000 },
   'capacity-share':  { limit: 20, windowMs: 60_000 },
   'capacity-export': { limit: 10, windowMs: 60_000 },
+  'org-share':   { limit: 30,  windowMs: 60_000 },
   'api-general': { limit: 120, windowMs: 60_000 },
   global:        { limit: 300, windowMs: 60_000 },
 }
@@ -49,7 +54,7 @@ function rateLimitedResponse(resetMs) {
   )
 }
 
-function getTier(pathname) {
+export function getTier(pathname, method = 'GET') {
   if (
     pathname === '/api/auth/login' ||
     pathname === '/api/auth/signup' ||
@@ -74,6 +79,15 @@ function getTier(pathname) {
   if (pathname.match(/^\/api\/capacity-plans\/[^/]+\/(members|access)(\/|$)/)) return 'capacity-share'
   if (pathname.match(/^\/api\/capacity-plans\/[^/]+\/export$/)) return 'capacity-export'
 
+  if (
+    method !== 'GET' && method !== 'HEAD' && (
+      pathname.match(/^\/api\/orgs\/[^/]+\/(members|invites|join-requests|transfer|teams)(\/|$)/) ||
+      pathname === '/api/orgs/invites/accept' ||
+      pathname === '/api/orgs/join-requests' ||
+      pathname.startsWith('/api/access/')
+    )
+  ) return 'org-share'
+
   if (pathname.startsWith('/api/')) return 'api-general'
 
   return null // no per-route tier for non-API paths
@@ -84,6 +98,50 @@ function getTier(pathname) {
 // 301 would hide a broken task) and the rate limits (it would share the
 // 'local' bucket).
 const HEALTH_CHECK_PATH = '/api/health'
+
+// Next.js also treats a page POST with a form or multipart body as a
+// possible Server Action, even without a Next-Action header (the action ID
+// travels in $ACTION_ID_* body fields). No page route accepts form posts and
+// API routes read JSON, so these are probes too. Next.js matches the
+// URL-encoded type exactly and multipart by prefix; we ignore case and
+// parameters so nothing it would treat as an action slips past.
+const FORM_ACTION_TYPES = ['application/x-www-form-urlencoded', 'multipart/form-data']
+
+function isFormActionProbe(request, pathname) {
+  if (request.method !== 'POST' || pathname.startsWith('/api/')) return false
+  const type = (request.headers.get('content-type') || '').split(';')[0].trim().toLowerCase()
+  return FORM_ACTION_TYPES.includes(type)
+}
+
+// Paths automated scanners probe for (PHP/WordPress files, dotfiles,
+// admin panels, router exploits). Matched against the lowercased pathname
+// with anchored startsWith/endsWith only — no regular expressions, so there
+// is nothing to backtrack on and a multi-KB adversarial path stays linear
+// (the security test drives a 10 KB path through the matcher). None of the
+// app's own routes end in a probe extension or start with a probe prefix,
+// so /.well-known/*, /hosts/*.json, /api/admin/*, /api/coin-flip/config and
+// the .json/.js/.css/.webp/.svg/.ico/.txt/.xml assets can never match.
+const PROBE_EXTENSIONS = [
+  '.php', '.phtml', '.asp', '.aspx', '.jsp', '.cgi',
+  '.env', '.bak', '.sql', '.ini',
+]
+const PROBE_PREFIXES = [
+  '/.git', '/.svn', '/.env', '/.htaccess', '/.ds_store',
+  '/wp-admin', '/wp-login', '/wp-content', '/wp-includes', '/xmlrpc.php',
+  '/phpmyadmin', '/pma', '/cgi-bin', '/actuator',
+  '/vendor/phpunit', '/boaform', '/hnap1',
+]
+
+function isProbePath(pathname) {
+  const path = pathname.toLowerCase()
+  for (const ext of PROBE_EXTENSIONS) {
+    if (path.endsWith(ext)) return true
+  }
+  for (const prefix of PROBE_PREFIXES) {
+    if (path.startsWith(prefix)) return true
+  }
+  return false
+}
 
 export function proxy(request) {
   const { pathname } = request.nextUrl
@@ -115,8 +173,9 @@ export function proxy(request) {
   // The app defines no Server Actions, so any request carrying a
   // Next-Action header is a scanner probing for RSC/Server Action bugs.
   // Reject it here instead of letting Next.js log an error for each one.
-  // Remove this if the app ever adds a "use server" function.
-  if (request.headers.has('next-action')) {
+  // Remove this (and isFormActionProbe) if the app ever adds a "use server"
+  // function.
+  if (request.headers.has('next-action') || isFormActionProbe(request, pathname)) {
     return new Response(null, { status: 404 })
   }
 
@@ -139,8 +198,22 @@ export function proxy(request) {
     return rateLimitedResponse(global.resetMs)
   }
 
+  // Defense in depth: Answer scanner probe paths with an immediate
+  // empty 404 instead of rendering a Next.js 404 page for each one. Placed
+  // after the global limiter on purpose, so a probe flood still consumes the
+  // `global:<ip>` budget and trips the circuit-breaker (and its
+  // rate_limited log); placed before the per-route tiers, which probe paths
+  // have no reason to consume. This is not an authorization boundary — the
+  // WAF (phase 2) and the app's own routing remain the real controls.
+  if (isProbePath(pathname)) {
+    return new Response(null, {
+      status: 404,
+      headers: { 'X-Content-Type-Options': 'nosniff' },
+    })
+  }
+
   // 2. Per-route tier — catches DoS / noisy-neighbor on specific endpoints
-  const tier = getTier(pathname)
+  const tier = getTier(pathname, request.method)
   const tierResult = tier ? checkRateLimit(`${tier}:${ip}`, TIERS[tier].limit, TIERS[tier].windowMs) : null
   if (tierResult && !tierResult.allowed) {
     if (tierResult.firstBlocked) logSecurityEvent('rate_limited', { tier, ip })

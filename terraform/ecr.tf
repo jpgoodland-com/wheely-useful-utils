@@ -1,6 +1,6 @@
 resource "aws_ecr_repository" "app" {
   name                 = var.app_name
-  image_tag_mutability = "MUTABLE"
+  image_tag_mutability = "IMMUTABLE"
 
   image_scanning_configuration {
     scan_on_push = true
@@ -9,7 +9,8 @@ resource "aws_ecr_repository" "app" {
   tags = { Name = var.app_name }
 }
 
-# Keep only the 3 most recent images and expire untagged images after 1 day to control storage costs
+# Keep at least the last 10 SHA-tagged release images for rollbacks and expire
+# untagged images after 1 day to control storage costs.
 resource "aws_ecr_lifecycle_policy" "app" {
   repository = aws_ecr_repository.app.name
 
@@ -28,11 +29,55 @@ resource "aws_ecr_lifecycle_policy" "app" {
       },
       {
         rulePriority = 2
-        description  = "Retain last 3 images"
+        description  = "Retain last 10 tagged release images"
+        selection = {
+          tagStatus      = "tagged"
+          tagPatternList = ["*"]
+          countType      = "imageCountMoreThan"
+          countNumber    = 10
+        }
+        action = { type = "expire" }
+      }
+    ]
+  })
+}
+
+# Dedicated mutable repository for Docker Buildx layer cache (`:buildcache`)
+# so the main app repository stays strictly IMMUTABLE and only holds releases.
+resource "aws_ecr_repository" "buildcache" {
+  name                 = "${var.app_name}-buildcache"
+  image_tag_mutability = "MUTABLE"
+
+  image_scanning_configuration {
+    scan_on_push = false
+  }
+
+  tags = { Name = "${var.app_name}-buildcache" }
+}
+
+resource "aws_ecr_lifecycle_policy" "buildcache" {
+  repository = aws_ecr_repository.buildcache.name
+
+  policy = jsonencode({
+    rules = [
+      {
+        rulePriority = 1
+        description  = "Expire untagged cache layers older than 1 day"
+        selection = {
+          tagStatus   = "untagged"
+          countType   = "sinceImagePushed"
+          countUnit   = "days"
+          countNumber = 1
+        }
+        action = { type = "expire" }
+      },
+      {
+        rulePriority = 2
+        description  = "Retain only the latest build cache"
         selection = {
           tagStatus   = "any"
           countType   = "imageCountMoreThan"
-          countNumber = 3
+          countNumber = 1
         }
         action = { type = "expire" }
       }

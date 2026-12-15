@@ -8,6 +8,7 @@ import { getClientIp } from "@/lib/clientIp";
 import { newToken } from "@/lib/tokens";
 import { consumeSharedLimit } from "@/lib/sharedRateLimit";
 import { findUserByEmail } from "@/lib/users/identity";
+import { logError } from "@/lib/errorLog";
 
 export async function POST(req) {
   try {
@@ -72,12 +73,12 @@ export async function POST(req) {
         `,
       });
     } catch (sendError) {
-      console.error("Forgot-password email send failed:", sendError?.message);
+      logError("forgot_password_email_send_failed", sendError);
     }
 
     return getGenericOk();
   } catch (error) {
-    console.error("Forgot-password error:", error);
+    logError("forgot_password_failed", error);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
 }

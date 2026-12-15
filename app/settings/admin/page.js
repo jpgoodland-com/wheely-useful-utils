@@ -17,6 +17,7 @@ import {
   Mail,
   Send,
   ChevronRight,
+  BarChart3,
 } from "lucide-react";
 
 export default function AdminPanel() {
@@ -166,16 +167,19 @@ export default function AdminPanel() {
   return (
     <div>
       {reauthDialog}
-      <nav className="breadcrumb">
+      <nav className="breadcrumb" aria-label="Breadcrumb">
         <Link href="/dashboard">Dashboard</Link>
-        <ChevronRight size={14} className="separator" />
+        <ChevronRight size={14} className="separator" aria-hidden="true" />
         <Link href="/settings">Settings</Link>
-        <ChevronRight size={14} className="separator" />
-        <span>Administration</span>
+        <ChevronRight size={14} className="separator" aria-hidden="true" />
+        <span aria-current="page">Administration</span>
       </nav>
 
       <div className="page-header">
         <h2>User Management</h2>
+        <Link href="/settings/admin/metrics" className="btn btn-outline">
+          <BarChart3 size={16} aria-hidden="true" /> Usage metrics
+        </Link>
       </div>
 
       <div
@@ -195,11 +199,11 @@ export default function AdminPanel() {
               padding: "0.5rem 0.75rem",
               borderRadius: "8px",
               background: adminMessage.startsWith("Error")
-                ? "rgba(236,72,153,0.15)"
-                : "rgba(16,185,129,0.15)",
+                ? "rgb(var(--accent-2-rgb) / 0.15)"
+                : "rgb(var(--success-rgb) / 0.15)",
               color: adminMessage.startsWith("Error")
                 ? "var(--accent-pink)"
-                : "#10b981",
+                : "var(--success)",
             }}
           >
             {adminMessage}
@@ -418,11 +422,11 @@ export default function AdminPanel() {
               <div
                 key={u.userId}
                 style={{
-                  background: "rgba(255,255,255,0.05)",
+                  background: "rgb(var(--tint-rgb) / 0.05)",
                   padding: "0.75rem",
                   borderRadius: "10px",
                   border: !u.isVerified
-                    ? "1px solid rgba(251,191,36,0.3)"
+                    ? "1px solid rgb(var(--gold-rgb) / 0.3)"
                     : "1px solid transparent",
                 }}
               >
@@ -442,10 +446,18 @@ export default function AdminPanel() {
                       alignItems: "center",
                       gap: "0.5rem",
                       flexWrap: "wrap",
+                      minWidth: 0,
                     }}
                   >
-                    <span style={{ fontWeight: 600 }}>{u.username}</span>
-                    <span style={{ opacity: 0.5 }}>{u.email}</span>
+                    {/* User data: wrap anywhere so a long username or email
+                        never widens the page at 320px (WCAG 1.4.10). Firefox
+                        won't break "w1-eea2…" at the hyphen. */}
+                    <span style={{ fontWeight: 600, minWidth: 0, overflowWrap: "anywhere" }}>
+                      {u.username}
+                    </span>
+                    <span style={{ opacity: 0.5, minWidth: 0, overflowWrap: "anywhere" }}>
+                      {u.email}
+                    </span>
                     {u.isAdmin && (
                       <span
                         style={{
@@ -453,7 +465,7 @@ export default function AdminPanel() {
                           fontSize: "0.7rem",
                           fontWeight: 600,
                           padding: "0.1rem 0.4rem",
-                          background: "rgba(59,130,246,0.15)",
+                          background: "rgb(var(--accent-rgb) / 0.15)",
                           borderRadius: "4px",
                         }}
                       >
@@ -463,7 +475,7 @@ export default function AdminPanel() {
                     {u.isVerified ? (
                       <span
                         style={{
-                          color: "#10b981",
+                          color: "var(--success)",
                           fontSize: "0.7rem",
                           display: "inline-flex",
                           alignItems: "center",
@@ -475,7 +487,7 @@ export default function AdminPanel() {
                     ) : (
                       <span
                         style={{
-                          color: "#fbbf24",
+                          color: "var(--warning-text)",
                           fontSize: "0.7rem",
                           display: "inline-flex",
                           alignItems: "center",

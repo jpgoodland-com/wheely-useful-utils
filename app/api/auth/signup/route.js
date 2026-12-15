@@ -22,6 +22,8 @@ import {
   normalizeUsername,
   usernameError,
 } from "@/lib/users/identity";
+import { logError } from "@/lib/errorLog";
+import { recordMetric } from "@/lib/metrics";
 
 // Unverified accounts are deleted by DynamoDB TTL after this long, so an
 // address can't be squatted indefinitely.
@@ -162,9 +164,10 @@ export async function POST(req) {
       html: `<p>Hello ${escapeHtml(greetingName)},</p><p>Welcome! Please verify your account by clicking the link below:</p><p><a href="${verificationLink}">Verify my account</a></p><p>If you didn't create this account, ignore this email and it will be deleted.</p>`,
     });
 
+    void recordMetric("account.created", { userId });
     return genericOk();
   } catch (error) {
-    console.error("Signup error:", error);
+    logError("signup_failed", error);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
 }

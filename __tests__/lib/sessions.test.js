@@ -14,7 +14,9 @@ import {
   markReauthenticated,
   readSession,
   revokeAllSessions,
+  sessionCookieSameSite,
   sessionCookieName,
+  sessionTimeLeft,
   sessionTokenFrom,
   setSessionCookie,
   startSession,
@@ -124,6 +126,82 @@ describe("createSession / readSession", () => {
     const fresh = await createSession({ userId: "u1" });
     now += 1;
     expect(await readSession(fresh.token)).not.toBeNull();
+  });
+});
+
+describe("timeout warning support", () => {
+  it('touch: "none" checks the session without extending it', async () => {
+    const { token, sid } = await createSession({ userId: "u1" });
+    const before = docClient.get(USERS_TABLE, `SESSION#${sid}`).idleExpiresAt;
+    now += 20 * MIN;
+    const found = await readSession(token, { touch: "none" });
+    expect(found.user.userId).toBe("u1");
+    expect(docClient.get(USERS_TABLE, `SESSION#${sid}`).idleExpiresAt).toBe(before);
+    now += 10 * MIN;
+    expect(await readSession(token, { touch: "none" })).toBeNull();
+  });
+
+  it('touch: "force" extends the session even within the minute', async () => {
+    const { token, sid } = await createSession({ userId: "u1" });
+    now += 30 * 1000;
+    await readSession(token, { touch: "force" });
+    expect(docClient.get(USERS_TABLE, `SESSION#${sid}`).idleExpiresAt).toBe(now + idleTimeoutMs());
+  });
+
+  it("reports the time left and whether activity can still extend it", async () => {
+    const { token } = await createSession({ userId: "u1" });
+    now += 10 * MIN;
+    const { session } = await readSession(token, { touch: "none" });
+    expect(sessionTimeLeft(session, now)).toEqual({ expiresInMs: 20 * MIN, canExtend: true });
+
+    // Near the absolute limit, the idle limit is capped by it.
+    const end = session.absoluteExpiresAt;
+    now = end - 5 * MIN;
+    // Active right up to the last few minutes.
+    docClient.put(USERS_TABLE, { ...session, lastSeenAt: now - MIN, idleExpiresAt: now + 10 * MIN });
+    const late = (await readSession(token, { touch: "force" })).session;
+    expect(sessionTimeLeft(late, now)).toEqual({ expiresInMs: 5 * MIN, canExtend: false });
+    expect(sessionTimeLeft(late, end + 1).expiresInMs).toBe(0);
+  });
+});
+
+describe("re-authentication restarts the session windows", () => {
+  it("moves authAt, the idle and absolute limits, and the TTL, and returns the session", async () => {
+    const { token, sid } = await createSession({ userId: "u1" });
+    now += 11 * 60 * MIN;
+    docClient.put(USERS_TABLE, { ...docClient.get(USERS_TABLE, `SESSION#${sid}`), lastSeenAt: now, idleExpiresAt: now + 10 * MIN });
+    const renewed = await markReauthenticated(sid);
+    expect(renewed).toMatchObject({
+      sid,
+      authAt: now,
+      lastSeenAt: now,
+      idleExpiresAt: now + idleTimeoutMs(),
+      absoluteExpiresAt: now + absoluteTimeoutMs(),
+      expiresAt: Math.ceil((now + absoluteTimeoutMs()) / 1000),
+    });
+    // Past the original 12 hours, still signed in.
+    now += 2 * 60 * MIN - 1;
+    docClient.put(USERS_TABLE, { ...docClient.get(USERS_TABLE, `SESSION#${sid}`), idleExpiresAt: now + MIN });
+    expect(await readSession(token)).not.toBeNull();
+  });
+
+  it("can't revive a revoked session", async () => {
+    const { sid } = await createSession({ userId: "u1" });
+    await revokeAllSessions("u1");
+    await expect(markReauthenticated(sid)).rejects.toMatchObject({ name: "ConditionalCheckFailedException" });
+    expect(docClient.get(USERS_TABLE, `SESSION#${sid}`)).toBeUndefined();
+  });
+
+  it("remembers the cookie's SameSite, and infers it for older sessions", async () => {
+    const strict = await createSession({ userId: "u1" }, { sameSite: "strict" });
+    expect(sessionCookieSameSite(docClient.get(USERS_TABLE, `SESSION#${strict.sid}`))).toBe("strict");
+    const lax = await createSession({ userId: "u1" }, { sameSite: "bogus" });
+    expect(docClient.get(USERS_TABLE, `SESSION#${lax.sid}`).sameSite).toBe("lax");
+
+    expect(sessionCookieSameSite({ amr: "pwd", mfa: false })).toBe("strict");
+    expect(sessionCookieSameSite({ amr: "pwd", mfa: true })).toBe("lax");
+    expect(sessionCookieSameSite({ amr: "oauth:google" })).toBe("lax");
+    expect(sessionCookieSameSite(undefined)).toBe("lax");
   });
 });
 

@@ -5,6 +5,7 @@ import { CapacityError, isValidId, normalizeGuestName, normalizePlanConfig } fro
 import { MAX_MEMBERS } from "@/lib/capacity/constants";
 import { errorResponse, json, MAX_SETTINGS_BYTES, requireSession } from "@/lib/capacity/http";
 import { planView } from "@/lib/capacity/views";
+import { recordMetric } from "@/lib/metrics";
 
 // GET /api/capacity-plans — plans the user owns, can edit, or can view
 export async function GET() {
@@ -39,7 +40,9 @@ export async function POST(req) {
     if (others.some((id) => !users[id])) throw new CapacityError("One or more team members could not be found");
 
     const plan = await createPlan(session.userId, cfg, memberIds, guestNames);
-    return json(await planView(plan, "owner"), 201);
+    const view = await planView(plan, "owner");
+    void recordMetric("capacity.plan_created", { userId: session.userId });
+    return json(view, 201);
   } catch (error) {
     return errorResponse(error, "POST capacity plan error");
   }

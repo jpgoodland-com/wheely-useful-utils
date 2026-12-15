@@ -158,18 +158,15 @@ function MockOAuthSandboxContent() {
         </p>
 
         <div style={{ display: "flex", flexDirection: "column", gap: "0.85rem" }}>
-          <div
-            className={`mock-option ${!useCustom && email === "user@example.com" ? "active-user" : ""}`}
-            onClick={() => {
-              setUseCustom(false);
-              setEmail("user@example.com");
-            }}
-          >
+          <label className={`mock-option ${!useCustom && email === "user@example.com" ? "active-user" : ""}`}>
             <input
               type="radio"
               name="profile"
               checked={!useCustom && email === "user@example.com"}
-              readOnly
+              onChange={() => {
+                setUseCustom(false);
+                setEmail("user@example.com");
+              }}
               style={{ accentColor: "var(--accent-blue)", cursor: "pointer" }}
             />
             <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flex: 1 }}>
@@ -179,20 +176,17 @@ function MockOAuthSandboxContent() {
                 <div style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>user@example.com</div>
               </div>
             </div>
-          </div>
+          </label>
 
-          <div
-            className={`mock-option ${!useCustom && email === "admin@example.com" ? "active-admin" : ""}`}
-            onClick={() => {
-              setUseCustom(false);
-              setEmail("admin@example.com");
-            }}
-          >
+          <label className={`mock-option ${!useCustom && email === "admin@example.com" ? "active-admin" : ""}`}>
             <input
               type="radio"
               name="profile"
               checked={!useCustom && email === "admin@example.com"}
-              readOnly
+              onChange={() => {
+                setUseCustom(false);
+                setEmail("admin@example.com");
+              }}
               style={{ accentColor: "#10b981", cursor: "pointer" }}
             />
             <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flex: 1 }}>
@@ -202,28 +196,27 @@ function MockOAuthSandboxContent() {
                 <div style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>admin@example.com</div>
               </div>
             </div>
-          </div>
+          </label>
 
-          <div
-            className={`mock-option ${useCustom ? "active-custom" : ""}`}
-            onClick={() => setUseCustom(true)}
-          >
+          <div className={`mock-option ${useCustom ? "active-custom" : ""}`}>
             <input
+              id="mock-profile-custom"
               type="radio"
               name="profile"
               checked={useCustom}
-              readOnly
+              onChange={() => setUseCustom(true)}
               style={{ accentColor: "var(--accent-pink)", cursor: "pointer" }}
             />
             <div style={{ display: "flex", flexDirection: "column", gap: "0.25rem", flex: 1 }}>
-              <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                <Mail size={16} style={{ color: "var(--accent-pink)", opacity: 0.9 }} />
+              <label htmlFor="mock-profile-custom" style={{ display: "flex", alignItems: "center", gap: "0.5rem", cursor: "pointer" }}>
+                <Mail size={16} aria-hidden="true" style={{ color: "var(--accent-pink)", opacity: 0.9 }} />
                 <span style={{ fontSize: "0.9rem", fontWeight: 600 }}>Custom Email Profile</span>
-              </div>
+              </label>
               {useCustom && (
                 <input
                   type="email"
                   className="form-input"
+                  aria-label="Custom email"
                   placeholder="enter.any.email@domain.com"
                   value={customEmail}
                   onChange={(e) => setCustomEmail(e.target.value)}
@@ -236,7 +229,6 @@ function MockOAuthSandboxContent() {
                     background: "rgba(0, 0, 0, 0.4)",
                     border: "1px solid rgba(255, 255, 255, 0.1)"
                   }}
-                  onClick={(e) => e.stopPropagation()}
                   required
                 />
               )}

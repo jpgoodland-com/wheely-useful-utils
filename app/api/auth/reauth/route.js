@@ -5,9 +5,10 @@ import { consumeSharedLimit, retryAfterSeconds } from "@/lib/sharedRateLimit";
 import { logSecurityEvent } from "@/lib/securityLog";
 import { getClientIp } from "@/lib/clientIp";
 import { readJsonLimited } from "@/lib/requestBody";
-import { markReauthenticated } from "@/lib/sessions/store";
+import { markReauthenticated, sessionCookieSameSite, sessionTokenFrom, setSessionCookie } from "@/lib/sessions/store";
 import { recordAudit } from "@/lib/audit";
 import { getPrimaryUser, isMfaEnabled, verifyReauthFactor } from "@/lib/mfa/store";
+import { logError } from "@/lib/errorLog";
 
 const FACTOR_METHODS = new Set(["totp", "recovery", "webauthn"]);
 
@@ -19,6 +20,9 @@ const FACTOR_METHODS = new Set(["totp", "recovery", "webauthn"]);
  * code or passkey) if MFA is set up. Accounts with neither re-authenticate
  * by signing in with their provider again, which starts a fresh session
  * (see components/ReauthDialog.js).
+ *
+ * Success also starts a new 12-hour session window, so the cookie is set
+ * again with a fresh Max-Age (and the SameSite it was created with).
  */
 export async function POST(req) {
   const session = await getSession();
@@ -61,11 +65,14 @@ export async function POST(req) {
       logSecurityEvent("login_failed", { ip, reason: "reauth" });
       return NextResponse.json({ error: !passwordOk ? "Incorrect password" : "That code didn't work" }, { status: 401 });
     }
-    await markReauthenticated(session.sessionId);
+    const renewed = await markReauthenticated(session.sessionId);
     await recordAudit(req, { action: "auth.reauthenticated", actorUserId: session.userId, details: { method: mfa ? body.method : "pwd" } });
-    return NextResponse.json({ success: true });
+    const response = NextResponse.json({ success: true });
+    const token = sessionTokenFrom(req);
+    if (token) setSessionCookie(response, token, { sameSite: sessionCookieSameSite(renewed) });
+    return response;
   } catch (e) {
-    console.error("Reauth error:", e?.message);
+    logError("reauth_failed", e);
     return NextResponse.json({ error: "Internal Error" }, { status: 500 });
   }
 }

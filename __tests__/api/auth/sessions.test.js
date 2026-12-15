@@ -87,6 +87,20 @@ describe("POST /api/auth/logout", () => {
 });
 
 describe("POST /api/auth/reauth", () => {
+  it("starts a new 12-hour window and re-sets the cookie as it was created", async () => {
+    const created = await createSession({ userId: "u1" }, { amr: "pwd", sameSite: "strict" });
+    jar = { session: created.token };
+    docClient.put("WheelApp_Users", { ...docClient.get("WheelApp_Users", `SESSION#${created.sid}`), absoluteExpiresAt: Date.now() + 60_000 });
+    const res = await post(reauth.POST, { password: PASSWORD }, { cookie: `session=${created.token}` });
+    expect(res.status).toBe(200);
+    expect(docClient.get("WheelApp_Users", `SESSION#${created.sid}`).absoluteExpiresAt).toBeGreaterThan(Date.now() + 11 * 60 * 60_000);
+    const cookie = res.headers.get("set-cookie");
+    expect(cookie).toContain(`session=${created.token}`);
+    expect(cookie).toMatch(/Max-Age=43200/);
+    expect(cookie).toMatch(/SameSite=strict/i);
+    expect(cookie).toMatch(/HttpOnly/i);
+  });
+
   it("marks the session as recently authenticated with the right password", async () => {
     const { sid } = await signInAs("u1");
     docClient.put("WheelApp_Users", { ...docClient.get("WheelApp_Users", `SESSION#${sid}`), authAt: 0 });

@@ -63,6 +63,7 @@ resource "aws_iam_role_policy" "task_dynamodb" {
         "dynamodb:PutItem",
         "dynamodb:UpdateItem",
         "dynamodb:DeleteItem",
+        "dynamodb:ConditionCheckItem",
         "dynamodb:Query",
         "dynamodb:Scan",
       ]
@@ -72,8 +73,13 @@ resource "aws_iam_role_policy" "task_dynamodb" {
         aws_dynamodb_table.wheels.arn,
         "${aws_dynamodb_table.wheels.arn}/index/*",
         aws_dynamodb_table.coinflip.arn,
+        "${aws_dynamodb_table.coinflip.arn}/index/*",
         aws_dynamodb_table.capacity_plans.arn,
         "${aws_dynamodb_table.capacity_plans.arn}/index/*",
+        aws_dynamodb_table.orgs.arn,
+        "${aws_dynamodb_table.orgs.arn}/index/*",
+        aws_dynamodb_table.access.arn,
+        "${aws_dynamodb_table.access.arn}/index/*",
       ]
     }]
   })
@@ -94,6 +100,38 @@ resource "aws_iam_role_policy" "task_audit" {
         aws_dynamodb_table.audit.arn,
         "${aws_dynamodb_table.audit.arn}/index/*",
       ]
+    }]
+  })
+}
+
+# Usage metrics get their own policy and never join task_dynamodb:
+# counters and markers are only ever added to or read, never deleted or
+# scanned.
+resource "aws_iam_role_policy" "task_metrics" {
+  name = "dynamodb-metrics"
+  role = aws_iam_role.task.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = ["dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:GetItem", "dynamodb:BatchGetItem"]
+      Resource = aws_dynamodb_table.metrics.arn
+    }]
+  })
+}
+
+# Only GenerateMac on the metrics HMAC key: no VerifyMac, no key management.
+resource "aws_iam_role_policy" "task_kms_metrics" {
+  name = "kms-metrics-hmac"
+  role = aws_iam_role.task.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = ["kms:GenerateMac"]
+      Resource = aws_kms_key.metrics_hmac.arn
     }]
   })
 }
@@ -157,3 +195,122 @@ resource "aws_iam_role_policy" "task_ses" {
   })
 }
 
+# ── GitHub Actions deploy role (OIDC) ─────────────────────────────────────────
+# Least-privilege role assumed by .github/workflows/deploy.yml via GitHub OIDC
+# (production environment only). Pushes immutable commit-SHA images to ECR,
+# registers new ECS task definition revisions using only the app's task and
+# execution roles, updates the service, and waits for stability.
+
+locals {
+  github_oidc_url          = "https://token.actions.githubusercontent.com"
+  github_oidc_provider_arn = var.create_github_oidc_provider ? aws_iam_openid_connect_provider.github[0].arn : data.aws_iam_openid_connect_provider.github[0].arn
+}
+
+resource "aws_iam_openid_connect_provider" "github" {
+  count          = var.create_github_oidc_provider ? 1 : 0
+  url            = local.github_oidc_url
+  client_id_list = ["sts.amazonaws.com"]
+  # AWS validates GitHub's certificate chain itself; these are GitHub's published thumbprints.
+  thumbprint_list = ["6938fd4d98bab03faadb97b34396831e3780aea1", "1c58a3a8518e8759bf075b76b750d4f2df264fcd"]
+}
+
+data "aws_iam_openid_connect_provider" "github" {
+  count = var.create_github_oidc_provider ? 0 : 1
+  url   = local.github_oidc_url
+}
+
+data "aws_iam_policy_document" "github_deploy_assume" {
+  statement {
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+
+    principals {
+      type        = "Federated"
+      identifiers = [local.github_oidc_provider_arn]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:aud"
+      values   = ["sts.amazonaws.com"]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:sub"
+      values   = ["repo:${var.github_repository}:environment:production"]
+    }
+  }
+}
+
+resource "aws_iam_role" "github_deploy" {
+  name                 = "${var.app_name}-github-deploy-role"
+  assume_role_policy   = data.aws_iam_policy_document.github_deploy_assume.json
+  max_session_duration = 3600
+}
+
+resource "aws_iam_role_policy" "github_deploy" {
+  name = "ecs-deploy"
+  role = aws_iam_role.github_deploy.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid      = "EcrAuth"
+        Effect   = "Allow"
+        Action   = ["ecr:GetAuthorizationToken"]
+        Resource = "*"
+      },
+      {
+        Sid    = "EcrPush"
+        Effect = "Allow"
+        Action = [
+          "ecr:BatchCheckLayerAvailability",
+          "ecr:BatchGetImage",
+          "ecr:CompleteLayerUpload",
+          "ecr:DescribeImages",
+          "ecr:GetDownloadUrlForLayer",
+          "ecr:InitiateLayerUpload",
+          "ecr:PutImage",
+          "ecr:UploadLayerPart",
+        ]
+        Resource = [
+          aws_ecr_repository.app.arn,
+          aws_ecr_repository.buildcache.arn,
+        ]
+      },
+      {
+        Sid    = "EcsTaskDefinition"
+        Effect = "Allow"
+        Action = [
+          "ecs:DescribeTaskDefinition",
+          "ecs:RegisterTaskDefinition",
+        ]
+        Resource = "*"
+      },
+      {
+        Sid    = "EcsServiceDeploy"
+        Effect = "Allow"
+        Action = [
+          "ecs:UpdateService",
+          "ecs:DescribeServices",
+        ]
+        Resource = aws_ecs_service.app.id
+      },
+      {
+        Sid    = "PassTaskRoles"
+        Effect = "Allow"
+        Action = ["iam:PassRole"]
+        Resource = [
+          aws_iam_role.task.arn,
+          aws_iam_role.task_exec.arn,
+        ]
+        Condition = {
+          StringEquals = {
+            "iam:PassedToService" = "ecs-tasks.amazonaws.com"
+          }
+        }
+      },
+    ]
+  })
+}

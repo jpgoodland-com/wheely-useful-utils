@@ -60,6 +60,13 @@ describe('Infrastructure & Database Schema Parity Tests', () => {
     expect(initDbContent).toContain('IndexName: "OwnerIdIndex"')
     expect(initDbContent).toContain('AttributeName: "ownerId"')
 
+    // 2b. OwnerIdIndex on CoinFlip (coins a user owns), also added to existing local tables
+    const coinTable = tfTables.find((t) => t.name === 'coinflip')
+    expect(coinTable).toBeDefined()
+    expect(coinTable.content).toContain('name            = "OwnerIdIndex"')
+    expect(coinTable.content).toContain('hash_key        = "ownerId"')
+    expect(initDbContent).toContain('ensureIndex(TableNames.CoinFlip, "OwnerIdIndex", "ownerId")')
+
     // 3. UserIdIndex on CapacityPlans
     const capacityTable = tfTables.find((t) => t.name === 'capacity_plans')
     expect(capacityTable).toBeDefined()
@@ -70,6 +77,23 @@ describe('Infrastructure & Database Schema Parity Tests', () => {
     expect(initDbContent).toContain('IndexName: "UserIdIndex"')
     expect(initDbContent).toContain('AttributeName: "userId"')
 
+    // 5. OrgIdIndex and OrgUserIndex on Orgs (hash orgId / userId, range PK)
+    const orgsTable = tfTables.find((t) => t.name === 'orgs')
+    expect(orgsTable).toBeDefined()
+    for (const [index, hash] of [['OrgIdIndex', 'orgId'], ['OrgUserIndex', 'userId']]) {
+      expect(orgsTable.content).toContain(`name            = "${index}"`)
+      expect(orgsTable.content).toMatch(new RegExp(`name\\s*=\\s*"${index}"\\s*hash_key\\s*=\\s*"${hash}"\\s*range_key\\s*=\\s*"PK"`))
+      expect(initDbContent).toContain(`IndexName: "${index}"`)
+    }
+
+    // 6. PrincipalIndex and OwnerOrgIndex on Access
+    const accessTable = tfTables.find((t) => t.name === 'access')
+    expect(accessTable).toBeDefined()
+    for (const [index, hash, range] of [['PrincipalIndex', 'principalKey', 'assetKey'], ['OwnerOrgIndex', 'ownerOrgKey', 'PK']]) {
+      expect(accessTable.content).toMatch(new RegExp(`name\\s*=\\s*"${index}"\\s*hash_key\\s*=\\s*"${hash}"\\s*range_key\\s*=\\s*"${range}"`))
+      expect(initDbContent).toContain(`IndexName: "${index}"`)
+    }
+
     // 4. ScopeIndex on Audit (hash scope, range ts)
     const auditTable = tfTables.find((t) => t.name === 'audit')
     expect(auditTable).toBeDefined()
@@ -78,5 +102,16 @@ describe('Infrastructure & Database Schema Parity Tests', () => {
     expect(auditTable.content).toContain('range_key       = "ts"')
     expect(initDbContent).toContain('IndexName: "ScopeIndex"')
     expect(initDbContent).toMatch(/AttributeName: "ts", KeyType: "RANGE"/)
+  })
+
+  it('gives WheelApp_Metrics no secondary index in Terraform or init-db', () => {
+    // Markers are only ever read by exact key; an index would make them listable.
+    const metrics = tfTables.find((t) => t.name === 'metrics')
+    expect(metrics).toBeDefined()
+    expect(metrics.content).not.toMatch(/global_secondary_index|local_secondary_index/)
+    const create = initDbContent.match(/TableName: TableNames\.Metrics,[\s\S]*?\}\)\);/)?.[0]
+    expect(create).toBeDefined()
+    expect(create).not.toMatch(/GlobalSecondaryIndexes|LocalSecondaryIndexes/)
+    expect(initDbContent).not.toMatch(/ensureIndex\(TableNames\.Metrics\b/)
   })
 })

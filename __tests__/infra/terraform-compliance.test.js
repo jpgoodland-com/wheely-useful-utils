@@ -12,6 +12,15 @@ describe('DynamoDB backups and encryption (dynamodb.tf)', () => {
     expect(content).toMatch(/kms_key_arn\s*=\s*aws_kms_key\.dynamodb\.arn/)
   })
 
+  // TTL is the only thing that deletes these items: metrics markers (
+  // the ~40-day linkable window), audit records (400 days), sessions, rate
+  // limits and MFA challenges (users) and org invites and transfers (orgs).
+  it.each(['metrics', 'audit', 'users', 'orgs'])('%s expires items through TTL on expiresAt', (name) => {
+    const table = tables.find((t) => t.name === name)
+    expect(table).toBeDefined()
+    expect(table.content).toMatch(/ttl\s*\{\s*attribute_name\s*=\s*"expiresAt"\s*enabled\s*=\s*true\s*\}/)
+  })
+
   it('lets the task use the table key only through DynamoDB', () => {
     const policy = getResourceBlock(readTfFile('iam.tf'), 'aws_iam_role_policy', 'task_kms_dynamodb')
     expect(policy).toMatch(/Resource\s*=\s*aws_kms_key\.dynamodb\.arn/)
@@ -21,9 +30,26 @@ describe('DynamoDB backups and encryption (dynamodb.tf)', () => {
 
 describe('KMS keys (kms.tf)', () => {
   const keys = getResourceBlocks(readTfFile('kms.tf'), 'aws_kms_key')
-  it.each(keys.map((k) => [k.name, k.content]))('%s rotates and has a 30-day deletion window', (_name, content) => {
+  // KMS can't rotate HMAC keys (the metrics key); every symmetric key must.
+  const isHmac = (content) => /customer_master_key_spec\s*=\s*"HMAC_/.test(content)
+  const symmetric = keys.filter((k) => !isHmac(k.content))
+
+  it('finds the symmetric keys and only the one metrics HMAC key', () => {
+    expect(symmetric.map((k) => k.name)).toEqual(expect.arrayContaining(['app', 'dynamodb']))
+    expect(keys.filter((k) => isHmac(k.content)).map((k) => k.name)).toEqual(['metrics_hmac'])
+  })
+
+  it.each(symmetric.map((k) => [k.name, k.content]))('%s rotates and has a 30-day deletion window', (_name, content) => {
     expect(content).toMatch(/enable_key_rotation\s*=\s*true/)
     expect(content).toMatch(/deletion_window_in_days\s*=\s*30/)
+  })
+
+  it('makes the metrics key a non-exportable HMAC_256 MAC key with a 30-day deletion window', () => {
+    const key = keys.find((k) => k.name === 'metrics_hmac').content
+    expect(key).toMatch(/customer_master_key_spec\s*=\s*"HMAC_256"/)
+    expect(key).toMatch(/key_usage\s*=\s*"GENERATE_VERIFY_MAC"/)
+    expect(key).toMatch(/deletion_window_in_days\s*=\s*30/)
+    expect(key).not.toMatch(/enable_key_rotation/)
   })
 })
 

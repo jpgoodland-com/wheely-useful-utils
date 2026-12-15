@@ -1,25 +1,12 @@
-import { NextResponse } from "next/server";
-import { getSession } from "@/lib/session";
-import { setActive, ConflictError } from "@/lib/coinStore";
-import { readJsonLimited } from "@/lib/requestBody";
+import { coinRoute } from "@/lib/coinHttp";
+import { setActive } from "@/lib/coinStore";
+import { AccessError, AccessNotFoundError } from "@/lib/access/store";
 
-export async function PUT(req) {
-  try {
-    const session = await getSession();
-    if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-
-    const { body, error } = await readJsonLimited(req, 1024);
-    if (error) return error;
-    if (typeof body?.id !== "string") return NextResponse.json({ error: "Invalid id" }, { status: 400 });
-
-    const ok = await setActive(session.userId, body.id);
-    if (!ok) return NextResponse.json({ error: "Not Found" }, { status: 404 });
-    return NextResponse.json({ activeId: body.id });
-  } catch (error) {
-    if (error instanceof ConflictError) {
-      return NextResponse.json({ error: "Please retry" }, { status: 409 });
-    }
-    console.error("PUT coin-flip active error", error);
-    return NextResponse.json({ error: "Internal Error" }, { status: 500 });
-  }
+/** PUT /api/coin-flip/active { id }: toss with a preset or any coin you can use. */
+export function PUT(req) {
+  return coinRoute(req, "PUT coin-flip active error", async ({ session, body, json }) => {
+    if (typeof body.id !== "string") throw new AccessError("Invalid id");
+    if (!(await setActive(session.userId, body.id))) throw new AccessNotFoundError("Not Found");
+    return json({ activeId: body.id });
+  }, { body: true, bodyLimit: 1024 });
 }

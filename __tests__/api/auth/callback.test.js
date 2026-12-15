@@ -158,10 +158,20 @@ describe('GET /api/auth/callback/[provider]', () => {
   })
 
   it('redirects to /login on exchangeCode failure without logging the error object', async () => {
-    exchangeCode.mockRejectedValue(new Error('token exchange failed'))
+    const err = Object.assign(new Error('token exchange failed'), { response: { access_token: 'secret-token' } })
+    exchangeCode.mockRejectedValue(err)
     const spy = jest.spyOn(console, 'error').mockImplementation(() => {})
     expect(location(await call())).toContain('/login?error=oauth_failed')
-    expect(spy.mock.calls[0][1]).toBe('token exchange failed')
+    // One structured line with the message, never the error's other properties.
+    expect(spy).toHaveBeenCalledTimes(1)
+    const [line] = spy.mock.calls[0]
+    expect(JSON.parse(line)).toMatchObject({
+      level: 'error',
+      event: 'oauth_callback_failed',
+      provider: 'google',
+      message: 'token exchange failed',
+    })
+    expect(line).not.toContain('secret-token')
     spy.mockRestore()
   })
 

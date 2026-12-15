@@ -11,6 +11,7 @@ import { hashPassword } from "@/lib/users/passwordHash";
 import { revokeAllSessions } from "@/lib/sessions/store";
 import { recordAudit } from "@/lib/audit";
 import { logSecurityEvent } from "@/lib/securityLog";
+import { logError } from "@/lib/errorLog";
 
 // Unknown user, no pending reset, wrong token and expired token all get
 // the same reply, so the link can't be used to probe accounts.
@@ -95,7 +96,7 @@ export async function POST(req) {
 
     return NextResponse.json({ success: true, message: "Password updated successfully. You can now log in." });
   } catch (error) {
-    console.error("Reset-password error:", error);
+    logError("reset_password_failed", error);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
 }

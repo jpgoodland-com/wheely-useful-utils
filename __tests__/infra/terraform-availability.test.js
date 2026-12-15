@@ -22,8 +22,9 @@ describe('Availability (ecs.tf, alb.tf)', () => {
     expect(Number(m[1])).toBeLessThanOrEqual(120)
   })
 
-  it('health-checks the dedicated endpoint', () => {
+  it('health-checks the dedicated endpoint and accepts only 200', () => {
     expect(targetGroup).toMatch(/path\s*=\s*"\/api\/health"/)
+    expect(targetGroup).toMatch(/matcher\s*=\s*"200"/)
   })
 
   it('drains targets within the 2-minute Spot interruption warning', () => {

@@ -1,6 +1,35 @@
 const fs = require('fs')
 const path = require('path')
-const { readTfFile, getResourceBlock, getResourceBlocks } = require('./helpers/tfHelper')
+const { readTfFile, getResourceBlock, getResourceBlocks, getDataBlock, stripLineComments } = require('./helpers/tfHelper')
+
+/** Every "service:Action" string in a policy block, across all its statements, sorted and unique. */
+const policyActions = (block) => [...new Set([...block.matchAll(/"((?:dynamodb|kms):[A-Za-z*]+)"/g)].map((m) => m[1]))].sort()
+
+/** Every Resource value in a policy block (single values and list items), sorted and unique. */
+const policyResources = (block) =>
+  [...new Set([...block.matchAll(/Resource\s*=\s*(\[[^\]]*\]|[^\n]+)/g)].flatMap((m) =>
+    m[1].replace(/^\[|\]$/g, '').split(',').map((r) => r.trim()).filter(Boolean)
+  ))].sort()
+
+/** Every value of every `Action = ...` in a policy block (any service, including a bare "*"), sorted and unique. */
+const allPolicyActions = (block) =>
+  [...new Set([...block.matchAll(/Action\s*=\s*(\[[^\]]*\]|"[^"]*")/g)].flatMap((m) =>
+    [...m[1].matchAll(/"([^"]*)"/g)].map((a) => a[1])
+  ))].sort()
+
+/** The `{ Sid = "<sid>" ... }` statement of a jsonencode'd policy, up to its closing brace at the same depth. */
+function statementBySid(block, sid) {
+  const start = block.search(new RegExp(`Sid\\s*=\\s*"${sid}"`))
+  if (start < 0) return ''
+  let depth = 1
+  let end = start
+  while (depth > 0 && end < block.length) {
+    if (block[end] === '{') depth++
+    else if (block[end] === '}') depth--
+    end++
+  }
+  return block.slice(start, end - 1)
+}
 
 describe('Infrastructure Security Configuration Tests', () => {
   describe('Network & Security Groups (networking.tf)', () => {
@@ -83,7 +112,10 @@ describe('Infrastructure Security Configuration Tests', () => {
       expect(dynamoPolicy).toContain('aws_dynamodb_table.users.arn')
       expect(dynamoPolicy).toContain('aws_dynamodb_table.wheels.arn')
       expect(dynamoPolicy).toContain('aws_dynamodb_table.coinflip.arn')
+      expect(dynamoPolicy).toContain('"${aws_dynamodb_table.coinflip.arn}/index/*"')
       expect(dynamoPolicy).toContain('aws_dynamodb_table.capacity_plans.arn')
+      expect(dynamoPolicy).toContain('aws_dynamodb_table.orgs.arn')
+      expect(dynamoPolicy).toContain('aws_dynamodb_table.access.arn')
 
       // Must NOT grant global wildcard access to all DynamoDB tables
       expect(dynamoPolicy).not.toMatch(/"Resource"\s*:\s*"\*"/)
@@ -105,6 +137,32 @@ describe('Infrastructure Security Configuration Tests', () => {
       expect(dynamo).not.toContain('aws_dynamodb_table.audit')
     })
 
+    it('gives the metrics table its own add-and-read-only policy', () => {
+      const metrics = getResourceBlock(iamContent, 'aws_iam_role_policy', 'task_metrics')
+      // Every action in the policy, across all statements, not just one match.
+      expect(policyActions(metrics)).toEqual(['dynamodb:BatchGetItem', 'dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:UpdateItem'])
+      expect(policyResources(metrics)).toEqual(['aws_dynamodb_table.metrics.arn'])
+      expect(metrics).not.toMatch(/\/index\/|dynamodb:\*|"\*"/)
+      for (const action of ['DeleteItem', 'Scan', 'BatchWriteItem', 'Query', 'TransactWriteItems']) {
+        expect(metrics).not.toContain(`dynamodb:${action}`)
+      }
+      // No other policy may reach the table.
+      for (const { name, content } of getResourceBlocks(iamContent, 'aws_iam_role_policy')) {
+        if (name !== 'task_metrics') expect({ name, metrics: content.includes('aws_dynamodb_table.metrics') }).toEqual({ name, metrics: false })
+      }
+    })
+
+    it('lets the task only GenerateMac with the metrics HMAC key', () => {
+      const kms = getResourceBlock(iamContent, 'aws_iam_role_policy', 'task_kms_metrics')
+      expect(policyActions(kms)).toEqual(['kms:GenerateMac'])
+      expect(policyResources(kms)).toEqual(['aws_kms_key.metrics_hmac.arn'])
+      expect(kms).not.toMatch(/kms:\*|"\*"/)
+      for (const { name, content } of getResourceBlocks(iamContent, 'aws_iam_role_policy')) {
+        if (name !== 'task_kms_metrics') expect({ name, key: content.includes('aws_kms_key.metrics_hmac') }).toEqual({ name, key: false })
+      }
+      expect(readTfFile('ecs.tf')).toMatch(/name = "METRICS_HMAC_KEY_ID", value = aws_kms_key\.metrics_hmac\.arn/)
+    })
+
     it('scopes KMS use to the app key and requires an encryption context', () => {
       const kmsPolicy = getResourceBlock(iamContent, 'aws_iam_role_policy', 'task_kms')
       expect(kmsPolicy).not.toBeNull()
@@ -124,6 +182,142 @@ describe('Infrastructure Security Configuration Tests', () => {
       expect(secretsPolicy).toContain('aws_secretsmanager_secret.oauth_microsoft.arn')
       expect(secretsPolicy).toContain('aws_secretsmanager_secret.oauth_github.arn')
       expect(secretsPolicy).not.toMatch(/"Resource"\s*:\s*"\*"/)
+    })
+
+    it('gives the GitHub OIDC deploy role exactly the actions deploy.yml needs', () => {
+      const deployPolicy = stripLineComments(getResourceBlock(iamContent, 'aws_iam_role_policy', 'github_deploy') ?? '')
+      expect(deployPolicy).not.toBe('')
+
+      // The exact allowlist: anything added (e.g. "*", ecr:BatchDeleteImage,
+      // which would defeat tag immutability, ecs:RunTask, ecs:ExecuteCommand,
+      // iam:AttachRolePolicy) must be a deliberate change to this list.
+      expect(allPolicyActions(deployPolicy)).toEqual([
+        'ecr:BatchCheckLayerAvailability',
+        'ecr:BatchGetImage',
+        'ecr:CompleteLayerUpload',
+        'ecr:DescribeImages',
+        'ecr:GetAuthorizationToken',
+        'ecr:GetDownloadUrlForLayer',
+        'ecr:InitiateLayerUpload',
+        'ecr:PutImage',
+        'ecr:UploadLayerPart',
+        'ecs:DescribeServices',
+        'ecs:DescribeTaskDefinition',
+        'ecs:RegisterTaskDefinition',
+        'ecs:UpdateService',
+        'iam:PassRole',
+      ])
+      expect(deployPolicy).not.toMatch(/NotAction|NotResource|Effect\s*=\s*"Deny"/)
+
+      // Exactly these five statements, each with one Effect. A sixth statement
+      // reusing an allowed action with a wider Resource would otherwise slip
+      // past the deduplicated action allowlist above.
+      expect([...deployPolicy.matchAll(/Sid\s*=\s*"([^"]+)"/g)].map((m) => m[1]).sort()).toEqual([
+        'EcrAuth',
+        'EcrPush',
+        'EcsServiceDeploy',
+        'EcsTaskDefinition',
+        'PassTaskRoles',
+      ])
+      expect(deployPolicy.match(/Effect\s*=/g)).toHaveLength(5)
+
+      // "*" resources only where AWS has no resource-level scoping, and nowhere else.
+      expect(deployPolicy.match(/Resource\s*=\s*(?:"\*"|\[[^\]]*"\*"[^\]]*\])/g)).toHaveLength(2)
+      expect(statementBySid(deployPolicy, 'EcrAuth')).toMatch(/Resource\s*=\s*"\*"/)
+      expect(statementBySid(deployPolicy, 'EcsTaskDefinition')).toMatch(/Resource\s*=\s*"\*"/)
+      expect(allPolicyActions(statementBySid(deployPolicy, 'EcrAuth'))).toEqual(['ecr:GetAuthorizationToken'])
+      expect(allPolicyActions(statementBySid(deployPolicy, 'EcsTaskDefinition'))).toEqual([
+        'ecs:DescribeTaskDefinition',
+        'ecs:RegisterTaskDefinition',
+      ])
+
+      // EcsServiceDeploy must be scoped to the app ECS service, not "*"
+      const serviceStmt = statementBySid(deployPolicy, 'EcsServiceDeploy')
+      expect(policyResources(serviceStmt)).toEqual(['aws_ecs_service.app.id'])
+
+      // ECR push must be scoped to the app and buildcache repositories
+      expect(policyResources(statementBySid(deployPolicy, 'EcrPush'))).toEqual([
+        'aws_ecr_repository.app.arn',
+        'aws_ecr_repository.buildcache.arn',
+      ])
+
+      // iam:PassRole appears once, only in PassTaskRoles, scoped to the task
+      // and execution roles and only to ECS tasks.
+      expect(deployPolicy.match(/"iam:PassRole"/g)).toHaveLength(1)
+      const passRoleStmt = statementBySid(deployPolicy, 'PassTaskRoles')
+      expect(allPolicyActions(passRoleStmt)).toEqual(['iam:PassRole'])
+      expect(policyResources(passRoleStmt)).toEqual(['aws_iam_role.task.arn', 'aws_iam_role.task_exec.arn'])
+      expect(passRoleStmt).toMatch(/Condition\s*=\s*\{\s*StringEquals\s*=\s*\{\s*"iam:PassedToService"\s*=\s*"ecs-tasks\.amazonaws\.com"\s*\}/)
+    })
+
+    it('trusts only this repo\'s production environment via GitHub OIDC', () => {
+      const role = stripLineComments(getResourceBlock(iamContent, 'aws_iam_role', 'github_deploy') ?? '')
+      expect(role).toMatch(/assume_role_policy\s*=\s*data\.aws_iam_policy_document\.github_deploy_assume\.json/)
+      expect(role).toMatch(/max_session_duration\s*=\s*3600/)
+
+      const trust = stripLineComments(getDataBlock(iamContent, 'aws_iam_policy_document', 'github_deploy_assume') ?? '')
+      expect(trust).toMatch(/actions\s*=\s*\["sts:AssumeRoleWithWebIdentity"\]/)
+      expect(trust).toMatch(/identifiers\s*=\s*\[local\.github_oidc_provider_arn\]/)
+
+      const conditions = [...trust.matchAll(/condition\s*\{([\s\S]*?)\n\s*\}/g)].map((m) => {
+        const field = (k) => m[1].match(new RegExp(`${k}\\s*=\\s*(.*)`))?.[1].trim()
+        return { test: field('test'), variable: field('variable'), values: field('values') }
+      })
+      expect(conditions).toEqual([
+        { test: '"StringEquals"', variable: '"token.actions.githubusercontent.com:aud"', values: '["sts.amazonaws.com"]' },
+        {
+          test: '"StringEquals"',
+          variable: '"token.actions.githubusercontent.com:sub"',
+          values: '["repo:${var.github_repository}:environment:production"]',
+        },
+      ])
+      expect(trust).not.toMatch(/StringLike|\*/)
+
+      // The repository is validated so it can't widen the sub claim.
+      const variables = stripLineComments(readTfFile('variables.tf'))
+      const repoVar = variables.match(/variable\s+"github_repository"\s*\{[\s\S]*?\n\}/)?.[0] ?? ''
+      expect(repoVar).toMatch(/validation\s*\{[\s\S]*can\(regex\("\^\[A-Za-z0-9_\.-\]\+\/\[A-Za-z0-9_\.-\]\+\$"/)
+    })
+  })
+
+  describe('Immutable Releases & Rollback Safety (ecr.tf, ecs.tf)', () => {
+    let ecrContent
+    let ecsContent
+
+    beforeAll(() => {
+      // Commented-out attributes must not satisfy these checks.
+      ecrContent = stripLineComments(readTfFile('ecr.tf'))
+      ecsContent = stripLineComments(readTfFile('ecs.tf'))
+    })
+
+    it('enforces IMMUTABLE image tags and scan-on-push on the app ECR repository', () => {
+      const appRepo = getResourceBlock(ecrContent, 'aws_ecr_repository', 'app')
+      expect(appRepo).not.toBeNull()
+      expect(appRepo).toMatch(/image_tag_mutability\s*=\s*"IMMUTABLE"/)
+      expect(appRepo).not.toMatch(/image_tag_mutability\s*=\s*"MUTABLE"/)
+      expect(appRepo).toMatch(/scan_on_push\s*=\s*true/)
+    })
+
+    it('retains at least 10 tagged release images in ECR for rollbacks', () => {
+      const policy = getResourceBlock(ecrContent, 'aws_ecr_lifecycle_policy', 'app')
+      expect(policy).not.toBeNull()
+      expect(policy).toMatch(/tagStatus\s*=\s*"tagged"/)
+      const match = policy.match(/countType\s*=\s*"imageCountMoreThan"[\s\S]*?countNumber\s*=\s*(\d+)/)
+      expect(match).not.toBeNull()
+      expect(Number(match[1])).toBeGreaterThanOrEqual(10)
+    })
+
+    it('prevents terraform apply from fighting CI over the deployed ECS task definition', () => {
+      const service = getResourceBlock(ecsContent, 'aws_ecs_service', 'app')
+      expect(service).not.toBeNull()
+      expect(service).toMatch(/lifecycle\s*\{[\s\S]*?ignore_changes\s*=\s*\[[^\]]*task_definition[^\]]*\][\s\S]*?\}/)
+      expect(service).not.toMatch(/force_new_deployment\s*=\s*true/)
+
+      const taskDef = getResourceBlock(ecsContent, 'aws_ecs_task_definition', 'app')
+      expect(taskDef).not.toBeNull()
+      expect(taskDef).toMatch(/skip_destroy\s*=\s*true/)
+
+      expect(stripLineComments(readTfFile('terraform.tfvars.example'))).not.toMatch(/image_tag\s*=\s*"latest"/)
     })
   })
 

@@ -1,15 +1,21 @@
 import { NextResponse } from "next/server";
 import { docClient, TableNames } from "@/lib/dynamodb";
-import { DeleteCommand, QueryCommand, ScanCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { DeleteCommand } from "@aws-sdk/lib-dynamodb";
 import { getSession, requireRecentAuth } from "@/lib/session";
 import { clearSessionCookie, revokeAllSessions } from "@/lib/sessions/store";
 import { recordAudit } from "@/lib/audit";
+import { deleteAllOrgData, getOrgDeletionReview } from "@/lib/orgs/store";
+import { normalizeOrgDecisions, OrgError } from "@/lib/orgs/validate";
+import { orgErrorResponse } from "@/lib/orgs/http";
 import { sendEmail } from "@/lib/email";
 import { escapeHtml } from "@/lib/sanitize";
 import { deleteAllCoinData } from "@/lib/coinStore";
+import { deleteAllWheelData } from "@/lib/wheels/store";
+import { onUserDeleted } from "@/lib/access/lifecycle";
 import { readJsonLimited } from "@/lib/requestBody";
 import { deleteAllCapacityData, DecisionRequiredError, ConflictError } from "@/lib/capacity/store";
 import { CapacityError, normalizeDeletionDecisions } from "@/lib/capacity/validate";
+import { logError } from "@/lib/errorLog";
 
 export async function DELETE(req) {
   try {
@@ -37,6 +43,25 @@ export async function DELETE(req) {
       if (error instanceof CapacityError) return NextResponse.json({ error: error.message }, { status: 400 });
       throw error;
     }
+    // Organizations: owned orgs with other members need a transfer-or-delete
+    // decision too. Checked before anything is deleted, so a missing
+    // decision changes nothing.
+    let orgDecisions;
+    try {
+      orgDecisions = normalizeOrgDecisions(body?.orgDecisions);
+    } catch (error) {
+      if (error instanceof OrgError) return NextResponse.json({ error: error.message }, { status: 400 });
+      throw error;
+    }
+    const orgReview = await getOrgDeletionReview(userId);
+    const undecided = orgReview.needsDecision.filter((o) => {
+      const d = orgDecisions[o.orgId];
+      return !(d?.action === "delete" || (d?.action === "transfer" && o.candidates.some((c) => c.userId === d.newOwnerId)));
+    });
+    if (undecided.length) {
+      return NextResponse.json({ error: "Choose what happens to organizations you own that have other members", orgsRequiringDecision: undecided }, { status: 409 });
+    }
+
     let capacity;
     try {
       capacity = await deleteAllCapacityData(userId, decisions);
@@ -50,51 +75,27 @@ export async function DELETE(req) {
       throw error;
     }
 
-    // 1. Find and delete wheels owned by the user (M4: Query GSI instead of Scan)
-    const wheelRes = await docClient.send(new QueryCommand({
-      TableName: TableNames.Wheels,
-      IndexName: "OwnerIdIndex",
-      KeyConditionExpression: "ownerId = :uid",
-      ExpressionAttributeValues: { ":uid": userId },
-    }));
-    const ownedWheels = wheelRes.Items || [];
-
-    for (const wheel of ownedWheels) {
-      await docClient.send(new DeleteCommand({
-        TableName: TableNames.Wheels,
-        Key: { PK: wheel.PK }
-      }));
+    let orgs;
+    try {
+      orgs = await deleteAllOrgData(userId, orgDecisions);
+      // Org-owned plans the user looked after: handed to the org's owner when
+      // they left, or personal again if they deleted the org; remove those.
+      await deleteAllCapacityData(userId, {}, { force: true });
+    } catch (error) {
+      return orgErrorResponse(error, "Account deletion (organizations)");
     }
 
-    // 2. Remove user from collaborator and viewer lists on other wheels
-    const allWheelsRes = await docClient.send(new ScanCommand({
-      TableName: TableNames.Wheels,
-    }));
-    const allWheels = allWheelsRes.Items || [];
-    for (const w of allWheels) {
-      const hasCollab = Array.isArray(w.collaborators) && w.collaborators.includes(userId);
-      const hasViewer = Array.isArray(w.viewers) && w.viewers.includes(userId);
-      if (hasCollab || hasViewer) {
-        const newCollabs = (w.collaborators || []).filter((id) => id !== userId);
-        const newViewers = (w.viewers || []).filter((id) => id !== userId);
-        await docClient.send(new UpdateCommand({
-          TableName: TableNames.Wheels,
-          Key: { PK: w.PK },
-          UpdateExpression: "SET collaborators = :c, viewers = :v",
-          ExpressionAttributeValues: {
-            ":c": newCollabs,
-            ":v": newViewers,
-          },
-        }));
-      }
-    }
+    // 1. Wheels: personal ones are deleted, and shares to this account removed
+    // (org wheels were handed over when the user left their orgs).
+    const { wheelsDeleted } = await deleteAllWheelData(userId);
+    await onUserDeleted(userId);
 
     // 2b. Delete coin flip configurations and history
     await deleteAllCoinData(userId);
 
     // Sign out every device before the account disappears.
     await revokeAllSessions(userId);
-    await recordAudit(req, { action: "account.deleted", actorUserId: userId, details: { wheelsDeleted: ownedWheels.length } });
+    await recordAudit(req, { action: "account.deleted", actorUserId: userId, details: { wheelsDeleted, orgsTransferred: orgs.orgsTransferred, orgsDeleted: orgs.orgsDeleted } });
 
     // 3. Delete the main user record
     await docClient.send(new DeleteCommand({
@@ -115,7 +116,7 @@ export async function DELETE(req) {
       event: "ACCOUNT_DELETED",
       userId: userId,
       username: username,
-      wheelsDeleted: ownedWheels.length,
+      wheelsDeleted,
       capacityPlansDeleted: capacity.plansDeleted,
       capacityPlansTransferred: capacity.plansTransferred,
       timestamp: new Date().toISOString()
@@ -135,7 +136,7 @@ export async function DELETE(req) {
     const response = NextResponse.json({ success: true, message: "Account and associated data successfully deleted." });
     return clearSessionCookie(response);
   } catch (error) {
-    console.error("Account deletion error:", error);
+    logError("account_deletion_failed", error);
     return NextResponse.json({ error: "Internal server error during account deletion" }, { status: 500 });
   }
 }

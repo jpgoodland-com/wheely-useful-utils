@@ -25,6 +25,7 @@ resource "aws_cloudwatch_log_group" "app" {
   name = "/ecs/${var.app_name}"
   # One year: SOC 2 / ISO 27001 auditors expect a year of security logs.
   retention_in_days = 365
+  kms_key_id        = aws_kms_key.logs.arn
 }
 
 resource "aws_ecs_task_definition" "app" {
@@ -35,9 +36,13 @@ resource "aws_ecs_task_definition" "app" {
   memory                   = var.task_memory
   execution_role_arn       = aws_iam_role.task_exec.arn
   task_role_arn            = aws_iam_role.task.arn
+  # Keep previous revisions active so releases can be rolled back without rebuilding.
+  skip_destroy = true
 
   container_definitions = jsonencode([{
-    name      = var.app_name
+    name = var.app_name
+    # Bootstrap tag only: deploy.yml registers a new revision with the commit-SHA
+    # image on every deploy, and aws_ecs_service.app ignores task_definition drift.
     image     = "${aws_ecr_repository.app.repository_url}:${var.image_tag}"
     essential = true
 
@@ -58,6 +63,11 @@ resource "aws_ecs_task_definition" "app" {
       { name = "ADMIN_EMAILS", value = var.admin_emails },
       { name = "DONATION_URL", value = var.donation_url },
       { name = "APP_KMS_KEY_ID", value = aws_kms_key.app.arn },
+      { name = "METRICS_HMAC_KEY_ID", value = aws_kms_key.metrics_hmac.arn },
+      # Without this, Node's 5s keep-alive closes a connection just
+      # as the ALB reuses it (502). Must stay above the ALB idle timeout —
+      # 60s, the AWS default, since alb.tf does not set idle_timeout.
+      { name = "KEEP_ALIVE_TIMEOUT", value = "65000" },
     ]
 
     # Secrets are injected from Secrets Manager — never appear in plaintext
@@ -102,9 +112,6 @@ resource "aws_ecs_service" "app" {
     base              = 0
   }
 
-  # Pick up new task definitions automatically on the next deployment
-  force_new_deployment = true
-
   # Roll back a deployment whose tasks never become healthy, instead of
   # retrying forever (monitoring.tf emails when this happens).
   deployment_circuit_breaker {
@@ -124,6 +131,14 @@ resource "aws_ecs_service" "app" {
     target_group_arn = aws_lb_target_group.app.arn
     container_name   = var.app_name
     container_port   = 3000
+  }
+
+  # CI (deploy.yml) deploys immutable commit-SHA task definition revisions.
+  # Ignoring task_definition prevents a later terraform apply from rolling
+  # production back to var.image_tag, while Terraform still registers updated
+  # task definition templates (env vars, secrets, sizing) for the next deploy.
+  lifecycle {
+    ignore_changes = [task_definition]
   }
 
   depends_on = [

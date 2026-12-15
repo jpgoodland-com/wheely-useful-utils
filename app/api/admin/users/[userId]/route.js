@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { docClient, TableNames } from "@/lib/dynamodb";
-import { GetCommand, DeleteCommand, UpdateCommand, QueryCommand, ScanCommand } from "@aws-sdk/lib-dynamodb";
+import { GetCommand, DeleteCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { getSession, requireRecentAuth } from "@/lib/session";
 import { revokeAllSessions } from "@/lib/sessions/store";
 import { recordAudit } from "@/lib/audit";
@@ -10,6 +10,10 @@ import { validatePassword } from "@/lib/password";
 import { BREACHED_MESSAGE, isBreachedPassword } from "@/lib/users/breachedPassword";
 import { deleteAllCoinData } from "@/lib/coinStore";
 import { deleteAllCapacityData } from "@/lib/capacity/store";
+import { deleteAllWheelData } from "@/lib/wheels/store";
+import { onUserDeleted } from "@/lib/access/lifecycle";
+import { deleteAllOrgData } from "@/lib/orgs/store";
+import { orgErrorResponse } from "@/lib/orgs/http";
 import { errorResponse } from "@/lib/capacity/http";
 
 async function requireAdmin() {
@@ -50,46 +54,22 @@ export async function DELETE(req, { params }) {
     return errorResponse(error, "Admin user deletion (capacity plans)");
   }
 
+  // Organizations: owned orgs go to their longest-standing admin (else
+  // member), or are deleted if nobody else is in them.
+  try {
+    await deleteAllOrgData(userId, {}, { force: true });
+    // Plans the user looked after for purged orgs became theirs again.
+    await deleteAllCapacityData(userId, {}, { force: true });
+  } catch (error) {
+    return orgErrorResponse(error, "Admin user deletion (organizations)");
+  }
+
   // Sign the user out everywhere before their data goes.
   await revokeAllSessions(userId);
 
-  // Delete wheels owned by the user
-  const wheelRes = await docClient.send(new QueryCommand({
-    TableName: TableNames.Wheels,
-    IndexName: "OwnerIdIndex",
-    KeyConditionExpression: "ownerId = :uid",
-    ExpressionAttributeValues: { ":uid": userId },
-  }));
-  const ownedWheels = wheelRes.Items || [];
-  for (const wheel of ownedWheels) {
-    await docClient.send(new DeleteCommand({
-      TableName: TableNames.Wheels,
-      Key: { PK: wheel.PK },
-    }));
-  }
-
-  // Remove user from collaborator and viewer lists on other wheels
-  const allWheelsRes = await docClient.send(new ScanCommand({
-    TableName: TableNames.Wheels,
-  }));
-  const allWheels = allWheelsRes.Items || [];
-  for (const w of allWheels) {
-    const hasCollab = Array.isArray(w.collaborators) && w.collaborators.includes(userId);
-    const hasViewer = Array.isArray(w.viewers) && w.viewers.includes(userId);
-    if (hasCollab || hasViewer) {
-      const newCollabs = (w.collaborators || []).filter((id) => id !== userId);
-      const newViewers = (w.viewers || []).filter((id) => id !== userId);
-      await docClient.send(new UpdateCommand({
-        TableName: TableNames.Wheels,
-        Key: { PK: w.PK },
-        UpdateExpression: "SET collaborators = :c, viewers = :v",
-        ExpressionAttributeValues: {
-          ":c": newCollabs,
-          ":v": newViewers,
-        },
-      }));
-    }
-  }
+  // Wheels: personal ones are deleted, and shares to this account removed.
+  await deleteAllWheelData(userId);
+  await onUserDeleted(userId);
 
   // Delete coin flip configurations and history
   await deleteAllCoinData(userId);

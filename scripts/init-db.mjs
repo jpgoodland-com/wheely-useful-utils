@@ -1,4 +1,4 @@
-import { DynamoDBClient, CreateTableCommand, ListTablesCommand } from "@aws-sdk/client-dynamodb";
+import { DynamoDBClient, CreateTableCommand, DescribeTableCommand, ListTablesCommand, UpdateTableCommand } from "@aws-sdk/client-dynamodb";
 
 const endpoint = process.env.DYNAMODB_ENDPOINT || 'http://localhost:8000';
 
@@ -17,6 +17,9 @@ const TableNames = {
   CoinFlip: "WheelApp_CoinFlip",
   CapacityPlans: "WheelApp_CapacityPlans",
   Audit: "WheelApp_Audit",
+  Orgs: "WheelApp_Orgs",
+  Access: "WheelApp_Access",
+  Metrics: "WheelApp_Metrics",
 };
 
 // DynamoDB Local takes a few seconds to accept connections after its
@@ -97,10 +100,21 @@ async function init() {
     await client.send(new CreateTableCommand({
       TableName: TableNames.CoinFlip,
       AttributeDefinitions: [
-        { AttributeName: "PK", AttributeType: "S" }, // COINFLIP#CONFIG#<userId> | COINFLIP#HISTORY#<userId>
+        { AttributeName: "PK", AttributeType: "S" }, // COINCFG#<id> | COINPREFS#<userId> | COINFLIP#HISTORY#<userId>
+        { AttributeName: "ownerId", AttributeType: "S" }, // OwnerIdIndex: coins a user owns (COINCFG# items only)
       ],
       KeySchema: [
         { AttributeName: "PK", KeyType: "HASH" }
+      ],
+      GlobalSecondaryIndexes: [
+        {
+          IndexName: "OwnerIdIndex",
+          KeySchema: [
+            { AttributeName: "ownerId", KeyType: "HASH" }
+          ],
+          Projection: { ProjectionType: "ALL" },
+          ProvisionedThroughput: { ReadCapacityUnits: 5, WriteCapacityUnits: 5 }
+        }
       ],
       ProvisionedThroughput: {
         ReadCapacityUnits: 5,
@@ -167,7 +181,125 @@ async function init() {
     }));
   }
 
+  if (!existingTables.includes(TableNames.Orgs)) {
+    console.log(`Creating ${TableNames.Orgs}...`);
+    await client.send(new CreateTableCommand({
+      TableName: TableNames.Orgs,
+      AttributeDefinitions: [
+        { AttributeName: "PK", AttributeType: "S" }, // ORG#<id> | ORGMEMBER#<org>#<user> | ORGINVITE#<hash> | ...
+        { AttributeName: "orgId", AttributeType: "S" }, // on every org-scoped item (OrgIdIndex)
+        { AttributeName: "userId", AttributeType: "S" }, // only on user-linked items (sparse OrgUserIndex)
+      ],
+      KeySchema: [
+        { AttributeName: "PK", KeyType: "HASH" }
+      ],
+      GlobalSecondaryIndexes: [
+        {
+          IndexName: "OrgIdIndex",
+          KeySchema: [
+            { AttributeName: "orgId", KeyType: "HASH" },
+            { AttributeName: "PK", KeyType: "RANGE" }
+          ],
+          Projection: { ProjectionType: "ALL" },
+          ProvisionedThroughput: { ReadCapacityUnits: 5, WriteCapacityUnits: 5 }
+        },
+        {
+          IndexName: "OrgUserIndex",
+          KeySchema: [
+            { AttributeName: "userId", KeyType: "HASH" },
+            { AttributeName: "PK", KeyType: "RANGE" }
+          ],
+          Projection: { ProjectionType: "ALL" },
+          ProvisionedThroughput: { ReadCapacityUnits: 5, WriteCapacityUnits: 5 }
+        }
+      ],
+      ProvisionedThroughput: {
+        ReadCapacityUnits: 5,
+        WriteCapacityUnits: 5,
+      }
+    }));
+  }
+
+  if (!existingTables.includes(TableNames.Access)) {
+    console.log(`Creating ${TableNames.Access}...`);
+    await client.send(new CreateTableCommand({
+      TableName: TableNames.Access,
+      AttributeDefinitions: [
+        { AttributeName: "PK", AttributeType: "S" }, // GRANT#<type>#<assetId>#<principalKey>
+        { AttributeName: "principalKey", AttributeType: "S" }, // USER#u | TEAM#t | ORG#o | ORGHOME#o
+        { AttributeName: "assetKey", AttributeType: "S" }, // <type>#<assetId>
+        { AttributeName: "ownerOrgKey", AttributeType: "S" }, // <ownerId>#<orgId>, only on org/team grants of personal assets
+      ],
+      KeySchema: [
+        { AttributeName: "PK", KeyType: "HASH" }
+      ],
+      GlobalSecondaryIndexes: [
+        {
+          IndexName: "PrincipalIndex",
+          KeySchema: [
+            { AttributeName: "principalKey", KeyType: "HASH" },
+            { AttributeName: "assetKey", KeyType: "RANGE" }
+          ],
+          Projection: { ProjectionType: "ALL" },
+          ProvisionedThroughput: { ReadCapacityUnits: 5, WriteCapacityUnits: 5 }
+        },
+        {
+          IndexName: "OwnerOrgIndex",
+          KeySchema: [
+            { AttributeName: "ownerOrgKey", KeyType: "HASH" },
+            { AttributeName: "PK", KeyType: "RANGE" }
+          ],
+          Projection: { ProjectionType: "ALL" },
+          ProvisionedThroughput: { ReadCapacityUnits: 5, WriteCapacityUnits: 5 }
+        }
+      ],
+      ProvisionedThroughput: {
+        ReadCapacityUnits: 5,
+        WriteCapacityUnits: 5,
+      }
+    }));
+  }
+  if (!existingTables.includes(TableNames.Metrics)) {
+    console.log(`Creating ${TableNames.Metrics}...`);
+    await client.send(new CreateTableCommand({
+      TableName: TableNames.Metrics,
+      AttributeDefinitions: [
+        { AttributeName: "PK", AttributeType: "S" }, // DAY#<day> | ACTIVE#<day>#<feature>#<hmac> (no GSI)
+      ],
+      KeySchema: [
+        { AttributeName: "PK", KeyType: "HASH" }
+      ],
+      ProvisionedThroughput: {
+        ReadCapacityUnits: 5,
+        WriteCapacityUnits: 5,
+      }
+    }));
+  }
+
+
+  // Indexes added after a table was first created (Terraform adds them in place).
+  await ensureIndex(TableNames.CoinFlip, "OwnerIdIndex", "ownerId");
+
   console.log("Database initialized.");
+}
+
+/** Add a hash-only, ALL-projection GSI to an existing table if it's missing. */
+async function ensureIndex(TableName, IndexName, attribute) {
+  const { Table } = await client.send(new DescribeTableCommand({ TableName }));
+  if ((Table.GlobalSecondaryIndexes || []).some((i) => i.IndexName === IndexName)) return;
+  console.log(`Adding ${IndexName} to ${TableName}...`);
+  await client.send(new UpdateTableCommand({
+    TableName,
+    AttributeDefinitions: [{ AttributeName: attribute, AttributeType: "S" }],
+    GlobalSecondaryIndexUpdates: [{
+      Create: {
+        IndexName,
+        KeySchema: [{ AttributeName: attribute, KeyType: "HASH" }],
+        Projection: { ProjectionType: "ALL" },
+        ProvisionedThroughput: { ReadCapacityUnits: 5, WriteCapacityUnits: 5 },
+      },
+    }],
+  }));
 }
 
 // Exit non-zero on failure so docker compose's service_completed_successfully

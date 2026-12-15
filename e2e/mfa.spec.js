@@ -1,6 +1,6 @@
 // Security plan H1: two-step verification with an authenticator app,
 // recovery codes and passkeys.
-const { test, expect, signIn, startMfaSignIn, totpCode } = require("./fixtures");
+const { test, expect, signIn, startMfaSignIn, totpCode, setupRequest } = require("./fixtures");
 
 async function enableTotp(page) {
   await page.goto("/settings/security");
@@ -21,9 +21,37 @@ async function enableTotp(page) {
 }
 
 async function signOut(page) {
-  await page.request.post("/api/auth/logout");
+  // Fail loudly on a non-success reply, and survive a transient dev-server
+  // connection reset instead of dying mid-setup.
+  const res = await setupRequest(page, "post", "/api/auth/logout");
+  expect(res.ok(), "logout should succeed").toBe(true);
   await page.context().clearCookies();
 }
+
+// The sign-in page loads the available factors from /api/auth/mfa/challenge in
+// an effect. Next.js runs development effects twice (React StrictMode), so the
+// fetch fires twice per mount; under load the second reply can land after the
+// test has already switched factors, and the page's mode selection would be
+// reset under it — the form silently reverts to the authenticator-app mode
+//. Waiting for the endpoint to go quiet means no late reply can
+// clobber the selection.
+async function openMfaForm(page) {
+  await page.goto("/login/mfa");
+  await expect(page.getByRole("heading", { name: "Two-step verification" })).toBeVisible();
+  for (;;) {
+    const late = await page
+      .waitForResponse((response) => response.url().includes("/api/auth/mfa/challenge"), { timeout: 500 })
+      .then(() => true)
+      .catch(() => false);
+    if (!late) break;
+  }
+}
+
+// Waiting for the verify reply itself (registered before the click, asserted
+// before the UI) proves the submission was sent and answered; an empty form
+// alone cannot tell a slow reply from a click lost during a re-render
+// (the pattern theme.spec.js uses for the theme save).
+const isVerifyPost = (response) => response.request().method() === "POST" && response.url().endsWith("/api/auth/mfa/verify");
 
 test.describe("two-step verification", () => {
   test("authenticator app: set up, then sign-in asks for a code", async ({ page, user, clientHeaders }) => {
@@ -35,14 +63,18 @@ test.describe("two-step verification", () => {
     // Not signed in yet: protected API calls still fail.
     expect((await (await page.request.get("/api/auth/me")).json()).user).toBeNull();
 
-    await page.goto("/login/mfa");
+    await openMfaForm(page);
+    const wrong = page.waitForResponse(isVerifyPost, { timeout: 15_000 });
     await page.getByLabel("Code from your authenticator app").fill("000000");
     await page.getByRole("button", { name: "Verify" }).click();
+    expect((await wrong).status(), "a wrong code is rejected").toBe(401);
     await expect(page.getByRole("alert").filter({ hasText: "didn't work" })).toBeVisible();
 
     // The code used during setup is spent; the next step's code works.
+    const good = page.waitForResponse(isVerifyPost, { timeout: 15_000 });
     await page.getByLabel("Code from your authenticator app").fill(totpCode(secret, 1));
     await page.getByRole("button", { name: "Verify" }).click();
+    expect((await good).status(), "the next code is accepted").toBe(200);
     await expect(page).toHaveURL(/\/dashboard$/);
     expect((await (await page.request.get("/api/auth/me")).json()).user.mfa).toBe(true);
   });
@@ -52,12 +84,22 @@ test.describe("two-step verification", () => {
     for (const expectSuccess of [true, false]) {
       await signOut(page);
       await startMfaSignIn(page, user.email, clientHeaders);
-      await page.goto("/login/mfa");
+      await openMfaForm(page);
       await page.getByRole("button", { name: "Use a recovery code" }).click();
+      await expect(page.getByLabel("Recovery code")).toBeVisible();
       await page.getByLabel("Recovery code").fill(codes[0]);
+      await expect(page.getByLabel("Recovery code")).toHaveValue(codes[0]);
+      const verify = page.waitForResponse(isVerifyPost, { timeout: 15_000 });
       await page.getByRole("button", { name: "Verify" }).click();
-      if (expectSuccess) await expect(page).toHaveURL(/\/dashboard$/);
-      else await expect(page.getByRole("alert").filter({ hasText: "didn't work" })).toBeVisible();
+      const res = await verify;
+      if (expectSuccess) {
+        expect(res.status(), "an unused recovery code is accepted").toBe(200);
+        await expect(page).toHaveURL(/\/dashboard$/);
+      } else {
+        expect(res.status(), "a reused recovery code is rejected").toBe(401);
+        expect((await res.json()).error).toContain("didn't work");
+        await expect(page.getByRole("alert").filter({ hasText: "didn't work" })).toBeVisible();
+      }
     }
   });
 
@@ -91,8 +133,10 @@ test.describe("passkeys", () => {
 
     await signOut(page);
     await startMfaSignIn(page, user.email, clientHeaders);
-    await page.goto("/login/mfa");
+    await openMfaForm(page);
+    const verified = page.waitForResponse(isVerifyPost, { timeout: 15_000 });
     await page.getByRole("button", { name: "Use a passkey" }).click();
+    expect((await verified).status(), "the passkey assertion is accepted").toBe(200);
     await expect(page).toHaveURL(/\/dashboard$/);
     expect((await (await page.request.get("/api/auth/me")).json()).user.mfa).toBe(true);
   });

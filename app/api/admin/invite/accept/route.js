@@ -10,6 +10,9 @@ import { hashToken } from "@/lib/tokens";
 import { isAllowlistedAdmin } from "@/lib/users/adminAllowlist";
 import { isKeyTaken, normalizeUsername, usernameError } from "@/lib/users/identity";
 import { hashPassword } from "@/lib/users/passwordHash";
+import { recordAudit } from "@/lib/audit";
+import { recordMetric } from "@/lib/metrics";
+import { logError } from "@/lib/errorLog";
 
 // GET /api/admin/invite/accept?token=xxx — validate an invite token and return the email
 export async function GET(req) {
@@ -156,15 +159,22 @@ export async function POST(req) {
       },
     }));
 
+    // Same audit event signup records for a new account; `method` distinguishes
+    // the invite path. Only ids and enums go in details — never the token,
+    // password or email (AGENTS.md audit rules).
+    await recordAudit(req, { action: "account.created", actorUserId: userId, details: { method: "invite" } });
+
     // Delete the invite token (single-use)
     await docClient.send(new DeleteCommand({
       TableName: TableNames.Users,
       Key: { PK: `INVITE#${hashToken(token)}` },
     }));
 
+    void recordMetric("account.created", { userId });
+
     return NextResponse.json({ success: true, message: "Account created successfully! You can now log in." });
   } catch (error) {
-    console.error("Invite accept error:", error);
+    logError("invite_accept_failed", error);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
 }

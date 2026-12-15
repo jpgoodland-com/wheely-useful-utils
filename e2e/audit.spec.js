@@ -11,7 +11,17 @@ test.describe("audit trail", () => {
     await page.getByRole("button", { name: "Set up authenticator app" }).click();
     const secret = (await page.getByTestId("totp-secret").textContent()).trim();
     await page.getByLabel("Enter the 6-digit code it shows").fill(totpCode(secret));
+    // The recovery-codes panel only renders once the confirm reply arrives.
+    // Waiting for the PUT itself — the pattern mfa.spec.js uses for its verify
+    // calls — proves the submission was sent and answered, so a
+    // dropped request fails here explicitly instead of ending in a 60 s
+    // timeout on "I've saved them".
+    const confirmed = page.waitForResponse(
+      (response) => response.request().method() === "PUT" && response.url().endsWith("/api/auth/mfa/totp"),
+      { timeout: 15_000 }
+    );
     await page.getByRole("button", { name: "Turn on" }).click();
+    expect((await confirmed).status(), "confirming the authenticator app succeeds").toBe(200);
     await page.getByRole("button", { name: "I've saved them" }).click();
 
     await page.reload();

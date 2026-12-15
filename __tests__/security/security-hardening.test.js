@@ -330,29 +330,26 @@ describe("Security: RBAC Privilege Assignment via ADMIN_EMAILS", () => {
 describe("Security: CSPRNG Entropy in Wheel Spins", () => {
   it("uses crypto.randomBytes for winner calculations", async () => {
     getSession.mockResolvedValue({ userId: "u1" });
-    docClient.send
-      .mockResolvedValueOnce({
-        Item: {
-          PK: "WHEEL#w1",
-          wheelId: "w1",
-          ownerId: "u1",
-          categories: [
-            { id: "c1", name: "Cat A", weight: 10 },
-            { id: "c2", name: "Cat B", weight: 10 },
-          ],
-        },
-      })
-      .mockResolvedValueOnce({});
+    const wheel = {
+      PK: "WHEEL#00000000-0000-4000-8000-0000000000a1",
+      wheelId: "00000000-0000-4000-8000-0000000000a1",
+      ownerId: "u1",
+      categories: [
+        { id: "c1", name: "Cat A", weight: 10 },
+        { id: "c2", name: "Cat B", weight: 10 },
+      ],
+    };
+    docClient.send.mockImplementation(async (cmd) => (cmd.constructor.name === "GetCommand" ? { Item: wheel } : { Items: [] }));
 
     const randomBytesSpy = jest.spyOn(crypto, "randomBytes");
 
-    const req = new Request("http://localhost/api/wheels/w1/spin", {
+    const req = new Request("http://localhost/api/wheels/00000000-0000-4000-8000-0000000000a1/spin", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ count: 1 }),
     });
 
-    const res = await spinPost(req, { params: Promise.resolve({ id: "w1" }) });
+    const res = await spinPost(req, { params: Promise.resolve({ id: "00000000-0000-4000-8000-0000000000a1" }) });
     expect(res.status).toBe(200);
     expect(randomBytesSpy).toHaveBeenCalled();
 
@@ -431,11 +428,11 @@ describe("Security: Input Validation & Resource Bounds on Wheels API", () => {
   });
 
   it("rejects sharing with an invalid role", async () => {
-    docClient.send.mockResolvedValueOnce({
-      Item: { PK: "WHEEL#w1", wheelId: "w1", ownerId: "u1" },
-    });
+    docClient.send.mockImplementation(async (cmd) =>
+      cmd.constructor.name === "GetCommand" ? { Item: { PK: "WHEEL#00000000-0000-4000-8000-0000000000a1", wheelId: "00000000-0000-4000-8000-0000000000a1", ownerId: "u1" } } : { Items: [] }
+    );
 
-    const req = new Request("http://localhost/api/wheels/w1", {
+    const req = new Request("http://localhost/api/wheels/00000000-0000-4000-8000-0000000000a1", {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
@@ -444,7 +441,7 @@ describe("Security: Input Validation & Resource Bounds on Wheels API", () => {
       }),
     });
 
-    const res = await wheelIdPut(req, { params: Promise.resolve({ id: "w1" }) });
+    const res = await wheelIdPut(req, { params: Promise.resolve({ id: "00000000-0000-4000-8000-0000000000a1" }) });
     expect(res.status).toBe(400);
     const body = await res.json();
     expect(body.error).toMatch(/role/i);

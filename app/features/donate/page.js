@@ -14,10 +14,10 @@ export default function DonatePage() {
 
   return (
     <div>
-      <nav className="breadcrumb">
+      <nav className="breadcrumb" aria-label="Breadcrumb">
         <Link href="/dashboard">Dashboard</Link>
-        <ChevronRight size={14} className="separator" />
-        <span>Buy a Dev a Coffee</span>
+        <ChevronRight size={14} className="separator" aria-hidden="true" />
+        <span aria-current="page">Buy a Dev a Coffee</span>
       </nav>
 
       <div className="page-header">

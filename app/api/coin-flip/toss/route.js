@@ -3,6 +3,8 @@ import { getSession } from "@/lib/session";
 import { tossAndStore, ConflictError } from "@/lib/coinStore";
 import { readJsonLimited } from "@/lib/requestBody";
 import { MAX_TOSS_COUNT } from "@/lib/coinFlip";
+import { logError } from "@/lib/errorLog";
+import { recordMetric } from "@/lib/metrics";
 
 const MAX_BODY_BYTES = 1024;
 
@@ -24,12 +26,13 @@ export async function POST(req) {
     }
 
     const { results, totals } = await tossAndStore(session.userId, count);
+    void recordMetric("coin.flipped", { userId: session.userId });
     return NextResponse.json({ results, totals });
   } catch (error) {
     if (error instanceof ConflictError) {
       return NextResponse.json({ error: "Please retry" }, { status: 409 });
     }
-    console.error("POST coin-flip toss error", error);
+    logError("post_coin_flip_toss_failed", error);
     return NextResponse.json({ error: "Internal Error" }, { status: 500 });
   }
 }

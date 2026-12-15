@@ -1,15 +1,16 @@
 .stage {
   position: relative;
   width: 100%;
-  max-width: 500px;
+  /* Fits short landscape screens as well as narrow ones. */
+  max-width: min(500px, 85svh);
   margin: 0 auto;
   overflow: hidden;
   container-type: inline-size;
   border-radius: 20px;
   background:
-    radial-gradient(circle at 50% 46%, rgba(253, 224, 71, 0.12), transparent 62%),
-    radial-gradient(circle at 12% 0%, rgba(236, 72, 153, 0.12), transparent 45%),
-    radial-gradient(circle at 88% 0%, rgba(59, 130, 246, 0.12), transparent 45%);
+    radial-gradient(circle at 50% 46%, rgb(var(--highlight-rgb) / 0.12), transparent 62%),
+    radial-gradient(circle at 12% 0%, rgb(var(--accent-2-rgb) / 0.12), transparent 45%),
+    radial-gradient(circle at 88% 0%, rgb(var(--accent-rgb) / 0.12), transparent 45%);
 }
 
 .wheelCanvas {
@@ -33,7 +34,7 @@
   width: 100%;
   height: 100%;
   image-rendering: pixelated;
-  filter: drop-shadow(0 6px 4px rgba(0, 0, 0, 0.45));
+  filter: drop-shadow(0 6px 4px rgb(var(--shade-rgb) / 0.45));
 }
 
 .bubble {
@@ -44,11 +45,11 @@
   max-width: 200%;
   margin-bottom: 10px;
   padding: 0.45rem 0.65rem;
-  border: 3px solid #0f172a;
+  border: 3px solid var(--bubble-ink);
   border-radius: 12px;
-  background: #ffffff;
-  color: #0f172a;
-  box-shadow: 0 4px 0 rgba(0, 0, 0, 0.35);
+  background: var(--bubble-bg);
+  color: var(--bubble-ink);
+  box-shadow: 0 4px 0 rgb(var(--shade-rgb) / 0.35);
   font-size: 0.9rem;
   font-weight: 700;
   line-height: 1.25;
@@ -65,9 +66,9 @@
   bottom: -9px;
   width: 12px;
   height: 12px;
-  background: #ffffff;
-  border-right: 3px solid #0f172a;
-  border-bottom: 3px solid #0f172a;
+  background: var(--bubble-bg);
+  border-right: 3px solid var(--bubble-ink);
+  border-bottom: 3px solid var(--bubble-ink);
   transform: rotate(45deg);
 }
 

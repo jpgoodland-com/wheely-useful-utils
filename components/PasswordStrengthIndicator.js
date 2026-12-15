@@ -15,7 +15,7 @@ export default function PasswordStrengthIndicator({ password }) {
   const { errors } = validatePassword(password);
 
   const strengthLabels = ["", "Weak", "Fair", "Good", "Strong"];
-  const strengthColors = ["", "#ef4444", "#f59e0b", "#3b82f6", "#10b981"];
+  const strengthColors = ["", "var(--danger)", "var(--warning)", "var(--accent)", "var(--success)"];
   const color = strengthColors[strength];
   const label = strengthLabels[strength];
 
@@ -38,7 +38,7 @@ export default function PasswordStrengthIndicator({ password }) {
             key={seg}
             className="strength-bar-segment"
             style={{
-              background: strength >= seg ? color : "rgba(255,255,255,0.08)",
+              background: strength >= seg ? color : "rgb(var(--tint-rgb) / 0.08)",
               transition: "background 0.3s ease",
             }}
           />
