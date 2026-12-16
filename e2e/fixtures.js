@@ -1,10 +1,33 @@
 // Shared Playwright fixtures for the e2e suite.
 const { test: base, expect } = require("@playwright/test");
 const crypto = require("node:crypto");
+const { MFA_ADMIN_POOL, mfaAdminEmail } = require("./mfaAdmins");
 
 /** A fresh, unique mock-OAuth email, so every test gets its own account and data. */
 function uniqueEmail(prefix = "e2e") {
   return `${prefix}-${crypto.randomBytes(6).toString("hex")}@example.com`;
+}
+
+/**
+ * Runs an API setup call for a fixture or spec helper.
+ *
+ * A transient connection reset from the dev server (ECONNRESET) is retried a
+ * couple of times so a hiccup does not fail the test; anything else — and a
+ * reset that persists — propagates so the caller's status assertions still
+ * fail loudly. Only connection resets are retried: a 4xx/5xx reply
+ * is a real answer and must surface, not be retried into a pass.
+ */
+async function setupRequest(page, method, url, options = {}) {
+  const attempts = 3;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await page.request[method](url, options);
+    } catch (error) {
+      const reset = /ECONNRESET/i.test(String(error?.message ?? error));
+      if (!reset || attempt >= attempts) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 250 * attempt));
+    }
+  }
 }
 
 /**
@@ -14,7 +37,7 @@ function uniqueEmail(prefix = "e2e") {
  * auth.spec.js. `page.request` shares the page's cookies, so the page is signed in.
  */
 async function signIn(page, email, headers = {}) {
-  const start = await page.request.get("/api/auth/oauth/google", { maxRedirects: 0, headers });
+  const start = await setupRequest(page, "get", "/api/auth/oauth/google", { maxRedirects: 0, headers });
   expect(start.status(), "OAuth start should redirect to the mock sandbox").toBe(307);
   const sandbox = new URL(start.headers()["location"]);
   expect(sandbox.pathname).toBe("/auth/mock");
@@ -22,7 +45,7 @@ async function signIn(page, email, headers = {}) {
   const callback = new URL(sandbox.searchParams.get("redirect_uri"));
   callback.searchParams.set("code", `mock-code-google-${Buffer.from(email).toString("base64")}`);
   callback.searchParams.set("state", sandbox.searchParams.get("state"));
-  const done = await page.request.get(callback.toString(), { maxRedirects: 0, headers });
+  const done = await setupRequest(page, "get", callback.toString(), { maxRedirects: 0, headers });
   expect(new URL(done.headers()["location"]).pathname, "callback should land on the dashboard").toBe("/dashboard");
 }
 
@@ -44,12 +67,13 @@ function totpCode(secret, offset = 0) {
  * expects to be sent to /login/mfa instead of the dashboard.
  */
 async function startMfaSignIn(page, email, headers = {}) {
-  const start = await page.request.get("/api/auth/oauth/google", { maxRedirects: 0, headers });
+  const start = await setupRequest(page, "get", "/api/auth/oauth/google", { maxRedirects: 0, headers });
+  expect(start.status(), "OAuth start should redirect to the mock sandbox").toBe(307);
   const sandbox = new URL(start.headers()["location"]);
   const callback = new URL(sandbox.searchParams.get("redirect_uri"));
   callback.searchParams.set("code", `mock-code-google-${Buffer.from(email).toString("base64")}`);
   callback.searchParams.set("state", sandbox.searchParams.get("state"));
-  const done = await page.request.get(callback.toString(), { maxRedirects: 0, headers });
+  const done = await setupRequest(page, "get", callback.toString(), { maxRedirects: 0, headers });
   expect(new URL(done.headers()["location"]).pathname, "an MFA user goes to the second step").toBe("/login/mfa");
 }
 
@@ -72,6 +96,45 @@ async function openNav(page) {
   if (await toggle.isVisible()) await toggle.click();
 }
 
+// app/globals.css imports Inter from Google Fonts, and every new browser
+// context fetches it again before the page's load event. No test checks the
+// font, so answer with an empty stylesheet: faster, and no test depends on
+// Google being reachable.
+const WEB_FONT_HOSTS = new Set(["fonts.googleapis.com", "fonts.gstatic.com"]);
+const isWebFont = (url) => WEB_FONT_HOSTS.has(url.hostname);
+const emptyFont = (route) => route.fulfill({ status: 200, contentType: "text/css", body: "" });
+
+/** browser.newContext() with web fonts stubbed, for extra users in a test. */
+async function newContext(browser, options) {
+  const context = await browser.newContext(options);
+  await context.route(isWebFont, emptyFont);
+  return context;
+}
+
+/**
+ * Org setup through the API, for tests whose subject isn't creating or
+ * joining an org (orgs.spec.js's first test covers those screens).
+ * page.request shares the page's cookies and sends no Origin header, which the
+ * CSRF check allows as a non-browser client.
+ */
+async function createOrgViaApi(page, name) {
+  const res = await setupRequest(page, "post", "/api/orgs", { data: { name } });
+  expect(res.status(), "create org").toBe(201);
+  return (await res.json()).orgId;
+}
+
+async function createJoinLinkViaApi(page, orgId) {
+  const res = await setupRequest(page, "post", `/api/orgs/${orgId}/invites`, { data: { kind: "link", role: "member", days: 7, maxUses: 5 } });
+  expect(res.status(), "create join link").toBe(201);
+  return (await res.json()).link;
+}
+
+async function joinOrgViaApi(page, link) {
+  const token = new URL(link).searchParams.get("token");
+  const res = await setupRequest(page, "post", "/api/orgs/invites/accept", { data: { token } });
+  expect(res.status(), "join org").toBe(200);
+}
+
 const test = base.extend({
   // The proxy rate-limits per client IP and treats every local request as the
   // same client, so a parallel run would trip the limits. Each test gets its
@@ -81,13 +144,15 @@ const test = base.extend({
   },
 
   // Routing every app request would disable the HTTP cache and slow next dev
-  // down, so the header goes on every request and is stripped again from the
-  // few third-party ones (Google Fonts), where it would fail the CORS preflight.
+  // down, so the header goes on every request and is stripped again from any
+  // third-party one, where it would fail the CORS preflight. Web fonts are
+  // stubbed instead (see emptyFont).
   context: async ({ context, baseURL, clientHeaders }, use) => {
     const origin = new URL(baseURL).origin;
     await context.setExtraHTTPHeaders(clientHeaders);
+    await context.route(isWebFont, emptyFont);
     await context.route(
-      (url) => url.origin !== origin,
+      (url) => url.origin !== origin && !isWebFont(url),
       (route) => {
         const headers = { ...route.request().headers() };
         for (const name of Object.keys(clientHeaders)) delete headers[name];
@@ -97,6 +162,33 @@ const test = base.extend({
     await use(context);
   },
 
+  // Cookies for a platform admin with an MFA session. Admins need an
+  // allowlisted email (ADMIN_EMAILS) and an MFA session: playwright.config.js
+  // allowlists one address per worker for this run (e2e/mfaAdmins.js), so each
+  // worker sets up its own admin with an authenticator app once and its tests
+  // reuse that session. e2e-admin@example.com stays without MFA for the
+  // "no MFA, no admin rights" tests.
+  // Use with `await context.addCookies(mfaAdmin.cookies)`.
+  mfaAdmin: [async ({ browser }, use, workerInfo) => {
+    if (workerInfo.workerIndex >= MFA_ADMIN_POOL) throw new Error("Out of allowlisted MFA admin emails; raise MFA_ADMIN_POOL");
+    const baseURL = workerInfo.project.use.baseURL || `http://localhost:${process.env.E2E_PORT || 3100}`;
+    const headers = { "x-forwarded-for": `10.${Array.from(crypto.randomBytes(3)).join(".")}` };
+    const context = await browser.newContext({ baseURL, extraHTTPHeaders: headers });
+    const page = await context.newPage();
+    const email = mfaAdminEmail(workerInfo.workerIndex);
+    await signIn(page, email, headers);
+    const setup = await setupRequest(page, "post", "/api/auth/mfa/totp");
+    expect(setup.status(), "start authenticator setup").toBe(200);
+    const { secret } = await setup.json();
+    const confirm = await setupRequest(page, "put", "/api/auth/mfa/totp", { data: { code: totpCode(secret) } });
+    expect(confirm.status(), "confirm authenticator").toBe(200);
+    const me = await (await page.request.get("/api/auth/me")).json();
+    expect(me.user.isAdmin, "an allowlisted admin with MFA").toBe(true);
+    const cookies = await context.cookies();
+    await context.close();
+    await use({ email, cookies });
+  }, { scope: "worker" }],
+
   // A signed-in user with a brand-new account.
   user: async ({ page, clientHeaders }, use) => {
     const email = uniqueEmail();
@@ -105,4 +197,4 @@ const test = base.extend({
   },
 });
 
-module.exports = { test, expect, signIn, startMfaSignIn, totpCode, openNav, uniqueEmail, waitForHydration };
+module.exports = { test, expect, signIn, newContext, createOrgViaApi, createJoinLinkViaApi, joinOrgViaApi, startMfaSignIn, totpCode, openNav, uniqueEmail, waitForHydration, setupRequest };

@@ -3,6 +3,7 @@ import { getSession } from "@/lib/session";
 import { listSessions, revokeAllSessions } from "@/lib/sessions/store";
 import { recordAudit } from "@/lib/audit";
 import { logSecurityEvent } from "@/lib/securityLog";
+import { logError } from "@/lib/errorLog";
 
 /** GET /api/auth/sessions: where the current user is signed in. */
 export async function GET() {
@@ -22,7 +23,7 @@ export async function GET() {
       })),
     });
   } catch (e) {
-    console.error("List sessions error:", e?.message);
+    logError("list_sessions_failed", e);
     return NextResponse.json({ error: "Internal Error" }, { status: 500 });
   }
 }
@@ -37,7 +38,7 @@ export async function DELETE(req) {
     logSecurityEvent("sessions_revoked", { count: revoked });
     return NextResponse.json({ success: true, revoked });
   } catch (e) {
-    console.error("Revoke sessions error:", e?.message);
+    logError("revoke_sessions_failed", e);
     return NextResponse.json({ error: "Internal Error" }, { status: 500 });
   }
 }

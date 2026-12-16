@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { ACTION_LABELS } from "@/components/SecurityActivity";
+import { useReauth } from "@/components/ReauthDialog";
 
 /** Platform audit log for admins, newest first, with "load more" paging. */
 export function AuditLog() {
@@ -59,11 +60,35 @@ export function AuditLog() {
           </table>
         </div>
       )}
+      <PurgeOrgs onDone={() => load(null)} />
       {next && (
         <button type="button" className="btn btn-outline" onClick={() => load(next)} style={{ marginTop: "0.75rem" }}>
           Load more
         </button>
       )}
     </section>
+  );
+}
+
+/** Purges organizations whose 30-day restore window has ended. */
+function PurgeOrgs({ onDone }) {
+  const { fetchWithReauth, reauthDialog } = useReauth();
+  const [result, setResult] = useState("");
+  const purge = async () => {
+    const res = await fetchWithReauth("/api/admin/orgs/purge", { method: "POST" });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) {
+      setResult(data.purged === 1 ? "Purged 1 organization." : `Purged ${data.purged} organizations.`);
+      onDone();
+    } else if (!data.reauthRequired) {
+      setResult(data.error || "Purge failed.");
+    }
+  };
+  return (
+    <div style={{ marginTop: "1rem" }}>
+      {reauthDialog}
+      <button type="button" className="btn btn-outline" onClick={purge}>Purge expired deleted organizations</button>
+      {result && <span role="status" style={{ marginLeft: "0.75rem" }}>{result}</span>}
+    </div>
   );
 }

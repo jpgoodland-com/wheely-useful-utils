@@ -21,16 +21,20 @@ const PROVIDER_NAMES = { google: "Google", microsoft: "Microsoft", github: "GitH
  * is on) and the request is retried once. Accounts with neither sign in
  * with their provider again (a full redirect back to this page), after
  * which the user repeats the action.
+ *
+ * `confirmIdentity({ purpose: "session" })` opens the same dialog on its own
+ * and resolves true once confirmed; the session-timeout warning uses it,
+ * since re-authenticating starts a new 12-hour session window.
  */
 export function useReauth() {
   const [pending, setPending] = useState(null);
   const resolveRef = useRef(null);
 
   const askToConfirm = useCallback(
-    () =>
+    ({ purpose = "action" } = {}) =>
       new Promise((resolve) => {
         resolveRef.current = resolve;
-        setPending(true);
+        setPending({ purpose });
       }),
     []
   );
@@ -53,11 +57,16 @@ export function useReauth() {
     [askToConfirm]
   );
 
-  const reauthDialog = pending ? <ReauthDialog onDone={finish} /> : null;
-  return { fetchWithReauth, reauthDialog };
+  const reauthDialog = pending ? <ReauthDialog purpose={pending.purpose} onDone={finish} /> : null;
+  return { fetchWithReauth, confirmIdentity: askToConfirm, reauthDialog };
 }
 
-function ReauthDialog({ onDone }) {
+const SUBTITLES = {
+  action: "This action needs a recent sign-in.",
+  session: "Confirm it's you to stay signed in for another 12 hours.",
+};
+
+function ReauthDialog({ purpose, onDone }) {
   const { user } = useAuth();
   const pathname = usePathname();
   const [password, setPassword] = useState("");
@@ -115,7 +124,7 @@ function ReauthDialog({ onDone }) {
   return (
     <Modal
       title="Confirm it's you"
-      subtitle="This action needs a recent sign-in."
+      subtitle={SUBTITLES[purpose] || SUBTITLES.action}
       onClose={() => onDone(false)}
       footer={
         <>
@@ -169,7 +178,7 @@ function ReauthDialog({ onDone }) {
           )}
         </form>
       ) : (
-        <p>Sign in again with your provider, then repeat the action.</p>
+        <p>{purpose === "session" ? "Sign in again with your provider to stay signed in." : "Sign in again with your provider, then repeat the action."}</p>
       )}
       {!mfa && providers.length > 0 && (
         <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem", marginTop: "0.75rem" }}>

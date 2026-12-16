@@ -5,15 +5,29 @@
 #
 # Cost (approx.): ~$0.10/month per alarm metric (metric-math alarms count each
 # metric they read), $0.30/month per custom metric from
-# the log metric filters, and dashboards are free up to 3 per account. Alarms
-# use static thresholds rather than anomaly detection (3x the price, and noisy
-# at low traffic); tune them in `locals.alarm` below.
+# the log metric filters, and dashboards are free up to 3 per account. The
+# Route 53 health check adds ~$1.50/month (basic fee plus the HTTPS
+# optional feature). Alarms use static thresholds rather than anomaly
+# detection (3x the price, and noisy at low traffic); tune them in
+# `locals.alarm` below.
 
 locals {
   alb_dimensions = { LoadBalancer = aws_lb.app.arn_suffix }
   tg_dimensions  = { LoadBalancer = aws_lb.app.arn_suffix, TargetGroup = aws_lb_target_group.app.arn_suffix }
   ecs_dimensions = { ClusterName = aws_ecs_cluster.main.name, ServiceName = aws_ecs_service.app.name }
   alarm_actions  = [aws_sns_topic.alerts.arn]
+
+  # The external-uptime alarm lives in us-east-1 (Route 53 publishes
+  # HealthCheckStatus only there) and can notify only a topic in its own
+  # region.
+  us_east_1_alarm_actions = [aws_sns_topic.alerts_use1.arn]
+
+  # The us-east-1 topic policy must name the exact alarm ARN (confused-deputy
+  # guard), and the alarm references the topic ARN for its actions, so the
+  # policy referencing the alarm resource would be a dependency cycle. The
+  # name is therefore a local both sides share, the same pattern as
+  # local.encrypted_log_group_names in kms.tf (security requirement).
+  external_uptime_alarm_name = "${var.app_name}-external-uptime"
 
   # Metric namespace for counts derived from the app's structured logs.
   app_metric_namespace = "WheelApp"
@@ -31,18 +45,31 @@ locals {
     target_5xx_percent        = 5
     min_requests_for_5xx_rate = 20
     elb_5xx_per_5min          = 10
-    client_4xx_per_5min       = 500
-    cpu_percent               = 80
-    memory_percent            = 85
-    rate_limited_per_5min     = 10
-    login_failures_per_5min   = 25
-    app_errors_per_5min       = 10
-    ses_sends_per_hour        = var.alarm_ses_sends_per_hour
-    ses_bounce_rate           = 0.05  # SES puts accounts under review at 10%
-    ses_complaint_rate        = 0.001 # SES puts accounts under review at 0.5%
-    dynamodb_throttles        = 10
-    login_throttled_per_5min  = 20
-    csrf_blocked_per_5min     = 50
+    # Was 500, which could never fire on the 301-per-5min scanning
+    # burst that motivated it. 200 fires on that burst and
+    # stays quiet in normal weeks; re-validate against a fresh 7-day window.
+    client_4xx_per_5min      = 200
+    cpu_percent              = 80
+    memory_percent           = 85
+    rate_limited_per_5min    = 10
+    login_failures_per_5min  = 25
+    app_errors_per_5min      = 10
+    ses_sends_per_hour       = var.alarm_ses_sends_per_hour
+    ses_bounce_rate          = 0.05  # SES puts accounts under review at 10%
+    ses_complaint_rate       = 0.001 # SES puts accounts under review at 0.5%
+    dynamodb_throttles       = 10
+    login_throttled_per_5min = 20
+    csrf_blocked_per_5min    = 50
+    # WAF blocks never reach the target-4xx metric (WAF answers
+    # before the target does), so alarm on BlockedRequests directly. The
+    # Rule dimension takes each rule's visibility_config metric_name.
+    waf_auth_blocked_per_5min = 25
+    # Interim: re-tune from a 7-day WAF baseline (phase 2).
+    waf_blocked_spike_per_5min = 300
+    spot_interruptions_per_day = 6
+    # ACM renews managed certificates automatically between 60 and 45 days
+    # before expiry; 30 leaves real headroom (security requirement).
+    cert_days_to_expiry = 30
   }
 }
 
@@ -79,6 +106,136 @@ resource "aws_sns_topic_policy" "alerts" {
       Condition = { StringEquals = { "aws:SourceAccount" = data.aws_caller_identity.current.account_id } }
     }]
   })
+}
+
+# ── External uptime check ───────────────────────────────────────────
+#
+# The only check that sees the site the way a user does — through DNS, TLS and
+# routing. Every other alarm watches metrics from inside AWS, so a broken
+# certificate, a DNS change or an ALB that stops routing could otherwise fire
+# nothing. Route 53 publishes HealthCheckStatus only in us-east-1, and an
+# alarm can notify only a topic in its own region, so the alarm and its SNS
+# topic live there. The health check itself is region-agnostic and is created
+# with the default provider. No string matching: /api/health returns 200 and
+# Route 53 counts 2xx/3xx as healthy.
+
+resource "aws_route53_health_check" "app" {
+  fqdn              = var.domain
+  port              = 443
+  type              = "HTTPS"
+  resource_path     = "/api/health"
+  request_interval  = 30
+  failure_threshold = 3
+  measure_latency   = false
+  enable_sni        = true
+
+  tags = { Name = "${var.app_name}-uptime" }
+}
+
+# Not KMS-encrypted, same as the app-region topic above: CloudWatch alarms
+# cannot publish to a topic using the AWS-managed SNS key (alias/aws/sns) —
+# its key policy is immutable and does not grant cloudwatch.amazonaws.com
+# kms:Decrypt — and the messages carry only transient, public uptime status
+# (security requirement). Do not add kms_master_key_id = "alias/aws/sns".
+resource "aws_sns_topic" "alerts_use1" {
+  provider = aws.us_east_1
+  name     = "${var.app_name}-alerts-use1"
+
+  tags = { Name = "${var.app_name}-alerts-use1" }
+}
+
+# AWS emails a confirmation link to this address; us-east-1 alerts arrive once
+# it's confirmed. This subscription needs its own confirmation after the first
+# apply, separate from the app-region one (runbook: README, Monitoring).
+resource "aws_sns_topic_subscription" "alerts_email_use1" {
+  provider  = aws.us_east_1
+  count     = var.alarm_email == "" ? 0 : 1
+  topic_arn = aws_sns_topic.alerts_use1.arn
+  protocol  = "email"
+  endpoint  = var.alarm_email
+}
+
+# Least-privilege publish policy (security requirement):
+# - Allow sns:Publish to cloudwatch.amazonaws.com only. No EventBridge rules
+#   target this topic, so events.amazonaws.com is not granted.
+# - Resource is the exact topic ARN, never "*".
+# - Confused-deputy guards: aws:SourceAccount pins the account, and ArnEquals
+#   on aws:SourceArn pins the exact us-east-1 alarm ARN (built from
+#   local.external_uptime_alarm_name to avoid a dependency cycle with the
+#   alarm's actions, the same pattern as kms.tf). ArnLike with a wildcard is
+#   deliberately not used.
+# - DenyInsecureTransport rejects any publish not over TLS.
+resource "aws_sns_topic_policy" "alerts_use1" {
+  provider = aws.us_east_1
+  arn      = aws_sns_topic.alerts_use1.arn
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid       = "AllowAlarmPublish"
+        Effect    = "Allow"
+        Principal = { Service = "cloudwatch.amazonaws.com" }
+        Action    = "sns:Publish"
+        Resource  = aws_sns_topic.alerts_use1.arn
+        Condition = {
+          StringEquals = { "aws:SourceAccount" = data.aws_caller_identity.current.account_id }
+          ArnEquals    = { "aws:SourceArn" = "arn:aws:cloudwatch:us-east-1:${data.aws_caller_identity.current.account_id}:alarm:${local.external_uptime_alarm_name}" }
+        }
+      },
+      {
+        Sid       = "DenyInsecureTransport"
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = "sns:Publish"
+        Resource  = aws_sns_topic.alerts_use1.arn
+        Condition = {
+          Bool = { "aws:SecureTransport" = "false" }
+        }
+      },
+    ]
+  })
+}
+
+# HealthCheckStatus is 1 while healthy; Minimum < 1 means the check failed.
+# Missing data means the health check stopped reporting (deleted or broken),
+# which is treated as down — the same fail-closed rule as no_healthy_targets.
+resource "aws_cloudwatch_metric_alarm" "external_uptime" {
+  provider            = aws.us_east_1
+  alarm_name          = local.external_uptime_alarm_name
+  alarm_description   = "The Route 53 health check can no longer reach https://${var.domain}/api/health from outside AWS: DNS, the TLS certificate or routing may be broken. This alarm lives in us-east-1 and emails the ${var.app_name}-alerts-use1 topic."
+  namespace           = "AWS/Route53"
+  metric_name         = "HealthCheckStatus"
+  dimensions          = { HealthCheckId = aws_route53_health_check.app.id }
+  statistic           = "Minimum"
+  period              = 60
+  evaluation_periods  = 2
+  comparison_operator = "LessThanThreshold"
+  threshold           = 1
+  treat_missing_data  = "breaching"
+  alarm_actions       = local.us_east_1_alarm_actions
+  ok_actions          = local.us_east_1_alarm_actions
+}
+
+# An expired or misvalidated certificate breaks TLS for every visitor without
+# any internal alarm firing. ACM publishes DaysToExpiry twice a day and stops
+# publishing once a certificate expires, so missing data is treated as a
+# problem here (fail-closed, security requirement). The certificate lives
+# in the app region, so this alarm does too, on the app-region topic.
+resource "aws_cloudwatch_metric_alarm" "certificate_expiry" {
+  alarm_name          = "${var.app_name}-certificate-expiry"
+  alarm_description   = "The ACM certificate for ${var.domain} expires in fewer than ${local.alarm.cert_days_to_expiry} days. ACM renews managed certificates automatically; if this fires, check the DNS validation records in route53.tf."
+  namespace           = "AWS/CertificateManager"
+  metric_name         = "DaysToExpiry"
+  dimensions          = { CertificateArn = aws_acm_certificate.app.arn }
+  statistic           = "Minimum"
+  period              = 86400
+  evaluation_periods  = 1
+  comparison_operator = "LessThanThreshold"
+  threshold           = local.alarm.cert_days_to_expiry
+  treat_missing_data  = "breaching"
+  alarm_actions       = local.alarm_actions
+  ok_actions          = local.alarm_actions
 }
 
 # ── Availability ──────────────────────────────────────────────────────────────
@@ -328,6 +485,20 @@ resource "aws_cloudwatch_log_metric_filter" "account_security_changes" {
   }
 }
 
+# Organization members removed, ownership transferred, organizations deleted.
+resource "aws_cloudwatch_log_metric_filter" "org_security_changes" {
+  name           = "${var.app_name}-org-security-changes"
+  log_group_name = aws_cloudwatch_log_group.app.name
+  pattern        = "{ $.securityEvent = \"org_member_removed\" || $.securityEvent = \"org_ownership_transferred\" || $.securityEvent = \"org_deleted\" }"
+
+  metric_transformation {
+    name          = "OrgSecurityChanges"
+    namespace     = local.app_metric_namespace
+    value         = "1"
+    default_value = "0"
+  }
+}
+
 # Platform admin granted or removed (alarmed on every occurrence).
 resource "aws_cloudwatch_log_metric_filter" "admin_role_changed" {
   name           = "${var.app_name}-admin-role-changed"
@@ -357,11 +528,29 @@ resource "aws_cloudwatch_log_metric_filter" "audit_write_failed" {
   }
 }
 
-# Route handlers log unexpected failures with console.error ("... error", Error objects).
+# Usage metrics are best effort: failures are counted, not alarmed.
+resource "aws_cloudwatch_log_metric_filter" "metrics_write_failed" {
+  name           = "${var.app_name}-metrics-write-failed"
+  log_group_name = aws_cloudwatch_log_group.app.name
+  pattern        = "{ $.securityEvent = \"metrics_write_failed\" }"
+
+  metric_transformation {
+    name          = "MetricsWriteFailures"
+    namespace     = local.app_metric_namespace
+    value         = "1"
+    default_value = "0"
+  }
+}
+
+# Route handlers log unexpected failures with logError (lib/errorLog.js),
+# one JSON line per failure, so this counts failures rather than log lines.
+# Unstructured lines (multi-line stack traces, Next.js messages from bot
+# probes) don't count. An uncaught route error still shows up as a target 5xx
+# (target_5xx_rate) and in the "Unstructured error lines" dashboard widget.
 resource "aws_cloudwatch_log_metric_filter" "app_errors" {
   name           = "${var.app_name}-app-errors"
   log_group_name = aws_cloudwatch_log_group.app.name
-  pattern        = "?error ?Error ?ERROR"
+  pattern        = "{ $.level = \"error\" }"
 
   metric_transformation {
     name          = "AppErrors"
@@ -477,6 +666,54 @@ resource "aws_cloudwatch_metric_alarm" "client_4xx_spike" {
   ok_actions          = local.alarm_actions
 }
 
+# WAF blocks are answered before the target does, so they never show
+# up in HTTPCode_Target_4XX_Count above. Alarm on the WAF's own
+# BlockedRequests metric instead. The Rule dimension takes each rule's
+# visibility_config metric_name (terraform/waf.tf); "ALL" sums every rule in
+# the web ACL. Blocked requests are logged to aws-waf-logs-<app_name> (BLOCK
+# actions only); the dashboard has WAF widgets for the URIs and client IPs.
+
+resource "aws_cloudwatch_metric_alarm" "waf_auth_rate_blocked" {
+  alarm_name        = "${var.app_name}-waf-auth-rate-blocked"
+  alarm_description = "The WAF rate-auth rule is blocking clients at an unusual rate (at least ${local.alarm.waf_auth_blocked_per_5min} blocks in 5 minutes on /api/auth/*): possible credential stuffing or a misbehaving integration. Check the WAF dashboard widgets for the IPs and URIs."
+  namespace         = "AWS/WAFV2"
+  metric_name       = "BlockedRequests"
+  dimensions = {
+    WebACL = "${var.app_name}-web-acl"
+    Rule   = "${var.app_name}-rate-auth"
+    Region = var.aws_region
+  }
+  statistic           = "Sum"
+  period              = 300
+  evaluation_periods  = 1
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  threshold           = local.alarm.waf_auth_blocked_per_5min
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = local.alarm_actions
+  ok_actions          = local.alarm_actions
+}
+
+resource "aws_cloudwatch_metric_alarm" "waf_blocked_spike" {
+  # Interim threshold: re-tune from a 7-day WAF baseline (phase 2).
+  alarm_name        = "${var.app_name}-waf-blocked-spike"
+  alarm_description = "WAF blocked at least ${local.alarm.waf_blocked_spike_per_5min} requests in 5 minutes across all rules: possible scanning or an attack. Interim threshold, to be re-tuned from the 7-day baseline. See the WAF dashboard widgets for the rules, URIs and clients."
+  namespace         = "AWS/WAFV2"
+  metric_name       = "BlockedRequests"
+  dimensions = {
+    WebACL = "${var.app_name}-web-acl"
+    Rule   = "ALL"
+    Region = var.aws_region
+  }
+  statistic           = "Sum"
+  period              = 300
+  evaluation_periods  = 1
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  threshold           = local.alarm.waf_blocked_spike_per_5min
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = local.alarm_actions
+  ok_actions          = local.alarm_actions
+}
+
 # ── Email (signup / password-reset spam and sender reputation) ────────────────
 # SES metrics are account-wide for the region.
 
@@ -574,12 +811,15 @@ resource "aws_cloudwatch_metric_alarm" "dynamodb_throttles" {
 }
 
 # ── ECS events ────────────────────────────────────────────────────────────────
-# Fargate Spot interruptions, crashed containers and failed deployments, sent
-# as they happen. Tasks stopped by normal deployments and scaling are ignored.
+# Crashed containers, failed starts and failed deployments, sent as they happen.
+# Tasks stopped by normal deployments and scaling are ignored. Fargate Spot
+# interruptions are not emailed one by one: with two tasks ECS replaces
+# the interrupted one without users noticing, and no-healthy-targets fires if it
+# can't. They are logged below, and spot_interruptions alarms if they get frequent.
 
 resource "aws_cloudwatch_event_rule" "ecs_task_stopped" {
   name        = "${var.app_name}-task-stopped"
-  description = "App task stopped unexpectedly (Spot interruption, crash or failed start)"
+  description = "App task stopped unexpectedly (crash or failed start)"
 
   event_pattern = jsonencode({
     source      = ["aws.ecs"]
@@ -587,7 +827,7 @@ resource "aws_cloudwatch_event_rule" "ecs_task_stopped" {
     detail = {
       clusterArn = [aws_ecs_cluster.main.arn]
       lastStatus = ["STOPPED"]
-      stopCode   = ["SpotInterruption", "EssentialContainerExited", "TaskFailedToStart"]
+      stopCode   = ["EssentialContainerExited", "TaskFailedToStart"]
     }
   })
 }
@@ -613,6 +853,7 @@ resource "aws_cloudwatch_event_target" "ecs_task_stopped" {
 resource "aws_cloudwatch_log_group" "ecs_events" {
   name              = "/aws/events/${var.app_name}-ecs"
   retention_in_days = 365
+  kms_key_id        = aws_kms_key.logs.arn
 }
 
 resource "aws_cloudwatch_event_rule" "ecs_task_stopped_log" {
@@ -632,6 +873,36 @@ resource "aws_cloudwatch_event_rule" "ecs_task_stopped_log" {
 resource "aws_cloudwatch_event_target" "ecs_task_stopped_log" {
   rule = aws_cloudwatch_event_rule.ecs_task_stopped_log.name
   arn  = aws_cloudwatch_log_group.ecs_events.arn
+}
+
+# Counts Spot interruptions from the stopped-task log. One now and then is
+# normal; many in a day means capacity in the region is tight.
+resource "aws_cloudwatch_log_metric_filter" "spot_interruptions" {
+  name           = "${var.app_name}-spot-interruptions"
+  log_group_name = aws_cloudwatch_log_group.ecs_events.name
+  pattern        = "{ $.detail.stopCode = \"SpotInterruption\" }"
+
+  metric_transformation {
+    name          = "SpotInterruptions"
+    namespace     = local.app_metric_namespace
+    value         = "1"
+    default_value = "0"
+  }
+}
+
+resource "aws_cloudwatch_metric_alarm" "spot_interruptions" {
+  alarm_name          = "${var.app_name}-spot-interruptions"
+  alarm_description   = "More than ${local.alarm.spot_interruptions_per_day} Fargate Spot interruptions in 24 hours. Tasks are being replaced, but Spot capacity is tight; consider adding a FARGATE base to the capacity provider strategy. Reasons are in ${aws_cloudwatch_log_group.ecs_events.name}."
+  namespace           = local.app_metric_namespace
+  metric_name         = aws_cloudwatch_log_metric_filter.spot_interruptions.metric_transformation[0].name
+  statistic           = "Sum"
+  period              = 86400
+  evaluation_periods  = 1
+  comparison_operator = "GreaterThanThreshold"
+  threshold           = local.alarm.spot_interruptions_per_day
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = local.alarm_actions
+  ok_actions          = local.alarm_actions
 }
 
 # EventBridge writes to CloudWatch Logs through the log group's resource
@@ -688,14 +959,18 @@ locals {
     {
       type = "text", x = 0, y = 0, width = 24, height = 2
       properties = {
-        markdown = "## ${var.app_name} operations\nAlarms email the `${aws_sns_topic.alerts.name}` SNS topic. Thresholds live in `terraform/monitoring.tf` (`locals.alarm`)."
+        markdown = "## ${var.app_name} operations\nAlarms email the `${aws_sns_topic.alerts.name}` SNS topic, except the external-uptime alarm, which emails `${aws_sns_topic.alerts_use1.name}` (it lives in us-east-1, where Route 53 publishes HealthCheckStatus). Thresholds live in `terraform/monitoring.tf` (`locals.alarm`)."
       }
     },
     {
       type = "alarm", x = 0, y = 2, width = 24, height = 4
       properties = {
         title = "Alarm status"
+        # Alarm widgets take full alarm ARNs, so the us-east-1 external-uptime
+        # alarm shows here alongside the app-region ones.
         alarms = [
+          aws_cloudwatch_metric_alarm.external_uptime.arn,
+          aws_cloudwatch_metric_alarm.certificate_expiry.arn,
           aws_cloudwatch_metric_alarm.no_healthy_targets.arn,
           aws_cloudwatch_metric_alarm.unhealthy_targets.arn,
           aws_cloudwatch_metric_alarm.elb_5xx.arn,
@@ -712,10 +987,13 @@ locals {
           aws_cloudwatch_metric_alarm.admin_role_changes.arn,
           aws_cloudwatch_metric_alarm.audit_write_failures.arn,
           aws_cloudwatch_metric_alarm.client_4xx_spike.arn,
+          aws_cloudwatch_metric_alarm.waf_auth_rate_blocked.arn,
+          aws_cloudwatch_metric_alarm.waf_blocked_spike.arn,
           aws_cloudwatch_metric_alarm.ses_send_spike.arn,
           aws_cloudwatch_metric_alarm.ses_bounce_rate.arn,
           aws_cloudwatch_metric_alarm.ses_complaint_rate.arn,
           aws_cloudwatch_metric_alarm.dynamodb_throttles.arn,
+          aws_cloudwatch_metric_alarm.spot_interruptions.arn,
         ]
       }
     },
@@ -841,7 +1119,51 @@ locals {
         title  = "Recent errors"
         region = local.dashboard_region
         view   = "table"
-        query  = "SOURCE '${aws_cloudwatch_log_group.app.name}' | fields @timestamp, @message | filter @message like /(?i)error/ and not ispresent(securityEvent) | sort @timestamp desc | limit 50"
+        query  = "SOURCE '${aws_cloudwatch_log_group.app.name}' | fields @timestamp, event, route, errorName, errorCode, message | filter level = 'error' | sort @timestamp desc | limit 50"
+      }
+    },
+    {
+      # Not alarmed: Next.js and uncaught errors, including bot-probe
+      # noise. Look here when target 5xx rises with no matching logError line.
+      type = "log", x = 0, y = 30, width = 24, height = 6
+      properties = {
+        title  = "Unstructured error lines (not alarmed)"
+        region = local.dashboard_region
+        view   = "table"
+        query  = "SOURCE '${aws_cloudwatch_log_group.app.name}' | fields @timestamp, @message | filter @message like /(?i)error/ and not ispresent(securityEvent) and not ispresent(level) | sort @timestamp desc | limit 50"
+      }
+    },
+    {
+      # One series per rule's visibility_config metric_name (waf.tf),
+      # which is the value WAF publishes in the Rule dimension, plus the
+      # web-ACL total (Rule = ALL).
+      type = "metric", x = 0, y = 36, width = 12, height = 6
+      properties = {
+        title  = "WAF blocked requests by rule"
+        region = local.dashboard_region
+        stat   = "Sum"
+        period = 300
+        view   = "timeSeries"
+        metrics = [
+          ["AWS/WAFV2", "BlockedRequests", "WebACL", "${var.app_name}-web-acl", "Rule", "ALL", "Region", var.aws_region, { label = "All rules" }],
+          ["AWS/WAFV2", "BlockedRequests", "WebACL", "${var.app_name}-web-acl", "Rule", "${var.app_name}-aws-common", "Region", var.aws_region, { label = "Common rule set" }],
+          ["AWS/WAFV2", "BlockedRequests", "WebACL", "${var.app_name}-web-acl", "Rule", "${var.app_name}-known-bad-inputs", "Region", var.aws_region, { label = "Known bad inputs" }],
+          ["AWS/WAFV2", "BlockedRequests", "WebACL", "${var.app_name}-web-acl", "Rule", "${var.app_name}-ip-reputation", "Region", var.aws_region, { label = "IP reputation" }],
+          ["AWS/WAFV2", "BlockedRequests", "WebACL", "${var.app_name}-web-acl", "Rule", "${var.app_name}-rate-auth", "Region", var.aws_region, { label = "Auth rate limit" }],
+          ["AWS/WAFV2", "BlockedRequests", "WebACL", "${var.app_name}-web-acl", "Rule", "${var.app_name}-rate-all", "Region", var.aws_region, { label = "Per-IP rate limit" }],
+        ]
+      }
+    },
+    {
+      # The WAF log group keeps BLOCK actions only (waf.tf), so this
+      # is exactly what the WAF refused — the URIs and client IPs behind the
+      # alarms above and the waf-blocked-spike trend.
+      type = "log", x = 12, y = 36, width = 12, height = 6
+      properties = {
+        title  = "Top WAF-blocked URIs and clients"
+        region = local.dashboard_region
+        view   = "table"
+        query  = "SOURCE '${aws_cloudwatch_log_group.waf.name}' | stats count(*) as blocks by httpRequest.uri, httpRequest.clientIp | sort blocks desc | limit 20"
       }
     },
   ]

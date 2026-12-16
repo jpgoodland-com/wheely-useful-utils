@@ -4,30 +4,90 @@ on:
   push:
     branches: [ "main" ]
   pull_request:
+    # Include `labeled` so adding the `ci:full` label forces a full run without
+    # requiring an empty commit. No `paths` filter: `test` and `Playwright
+    # end-to-end tests` must report a conclusion on every PR.
+    types: [opened, synchronize, reopened, labeled]
+  workflow_dispatch:
+
+# Read-only regardless of the repo/org default token permissions.
+permissions:
+  contents: read
+
+# A new push cancels the superseded run for the same PR so stale commits don't
+# keep runners busy. Runs on main are never cancelled: each one
+# gates the workflow_run deploy chain (terraform.yml -> deploy.yml).
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   test:
     runs-on: ubuntu-latest
+    outputs:
+      mode: ${{ steps.select.outputs.mode }}
+      reason: ${{ steps.select.outputs.reason }}
+      run_jest: ${{ steps.select.outputs.run_jest }}
+      run_integration: ${{ steps.select.outputs.run_integration }}
+      integration_specs: ${{ steps.select.outputs.integration_specs }}
+      run_e2e: ${{ steps.select.outputs.run_e2e }}
+      e2e_specs: ${{ steps.select.outputs.e2e_specs }}
 
     steps:
     - uses: actions/checkout@v5
-    
+      with:
+        fetch-depth: 0
+
+    # Change-based test selection applies on pull_request only. Push to
+    # main, workflow_dispatch, ci:full label, unmapped paths, and any classifier
+    # error all fail open to the full suite.
+    - name: Select test suites for changed files
+      id: select
+      env:
+        EVENT_NAME: ${{ github.event_name }}
+        PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        PR_LABELS_JSON: ${{ toJson(github.event.pull_request.labels.*.name) }}
+      shell: bash
+      run: |
+        if ! node ci/select-tests.js; then
+          echo "::warning::Test classifier failed; falling back to full suite."
+          {
+            echo "mode=full"
+            echo "reason=classifier-error"
+            echo "run_jest=true"
+            echo "run_integration=true"
+            echo "integration_specs="
+            echo "run_e2e=true"
+            echo "e2e_specs="
+          } >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Docs-only fast path
+      if: ${{ github.event_name == 'pull_request' && steps.select.outputs.run_jest == 'false' }}
+      env:
+        SELECTION_REASON: ${{ steps.select.outputs.reason }}
+      run: printf 'Docs-only pull request (%s) — skipping Jest, integration and Playwright suites.\n' "$SELECTION_REASON"
+
     - name: Use Node.js 24.x
+      if: ${{ github.event_name != 'pull_request' || steps.select.outputs.run_jest != 'false' }}
       uses: actions/setup-node@v5
       with:
         node-version: '24.x'
         cache: 'npm'
-        
+
     - name: Install dependencies
+      if: ${{ github.event_name != 'pull_request' || steps.select.outputs.run_jest != 'false' }}
       run: npm ci
-      
+
     # Unit, route, component, security and infra tests, with the coverage
     # gates in jest.config.js (security modules must stay near-complete).
     - name: Run tests with coverage
+      if: ${{ github.event_name != 'pull_request' || steps.select.outputs.run_jest != 'false' }}
       run: npm run test:coverage
 
     - name: Upload coverage report
-      if: ${{ !cancelled() }}
+      if: ${{ !cancelled() && (github.event_name != 'pull_request' || steps.select.outputs.run_jest != 'false') }}
       uses: actions/upload-artifact@v7
       with:
         name: coverage
@@ -37,15 +97,19 @@ jobs:
     # Critical advisories in production dependencies fail the build; high
     # ones are reported (one is known, in patch-package's tooling chain).
     - name: Audit production dependencies (critical blocks)
+      if: ${{ github.event_name != 'pull_request' || steps.select.outputs.run_jest != 'false' }}
       run: npm audit --omit=dev --audit-level=critical
 
     - name: Audit production dependencies (high, report only)
+      if: ${{ github.event_name != 'pull_request' || steps.select.outputs.run_jest != 'false' }}
       run: npm audit --omit=dev --audit-level=high
       continue-on-error: true
 
   integration:
     name: DynamoDB Local integration tests
     runs-on: ubuntu-latest
+    needs: test
+    if: ${{ github.event_name != 'pull_request' || needs.test.outputs.run_integration != 'false' }}
     timeout-minutes: 15
 
     steps:
@@ -60,21 +124,70 @@ jobs:
     - name: Install dependencies
       run: npm ci
 
-    - name: Start DynamoDB Local and create tables
+    # In-memory with -sharedDb (docker-compose.yml), so nothing persists and
+    # init-db and the tests see one table set whatever region they use.
+    - name: Start DynamoDB Local
       run: |
         docker compose up -d dynamodb-local
         for i in $(seq 1 30); do curl -s http://localhost:8000 >/dev/null && break; sleep 1; done
-        node scripts/init-db.mjs
+
+    - name: Create tables
+      run: node scripts/init-db.mjs
+      env:
+        DYNAMODB_ENDPOINT: http://localhost:8000
 
     - name: Run integration tests
-      run: npx jest __tests__/integration
       env:
         DYNAMODB_INTEGRATION: "1"
+        DYNAMODB_ENDPOINT: http://localhost:8000
+        EVENT_NAME: ${{ github.event_name }}
+        INTEGRATION_SPECS: ${{ needs.test.outputs.integration_specs }}
+      shell: bash
+      run: |
+        if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$INTEGRATION_SPECS" ]; then
+          read -ra specs <<< "$INTEGRATION_SPECS"
+          npx jest "${specs[@]}"
+        else
+          npx jest __tests__/integration
+        fi
 
-  e2e:
-    name: Playwright end-to-end tests
+  # Four jobs, one per browser engine (the two Chromium projects share one as
+  # the lightest), so no shard runs near its timeout. The summary job below
+  # keeps the "Playwright end-to-end tests" check name and fails if any job
+  # fails.
+  e2e-project:
+    name: Playwright e2e (${{ matrix.projects }})
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    needs: test
+    if: ${{ github.event_name != 'pull_request' || needs.test.outputs.run_e2e != 'false' }}
+    timeout-minutes: 40
+    # The official image ships every browser and its system libraries, so no
+    # job downloads them (`install --with-deps`). Its tag must match the
+    # installed @playwright/test (__tests__/infra/deploy-gates.test.js).
+    container:
+      image: mcr.microsoft.com/playwright:v1.65.1-noble
+      options: --ipc=host
+    # Reached at http://dynamodb-local:8000 from the job container;
+    # e2e/global-setup.js creates the tables.
+    services:
+      dynamodb-local:
+        image: amazon/dynamodb-local:latest
+    env:
+      DYNAMODB_ENDPOINT: http://dynamodb-local:8000
+      # Firefox won't start as root with a HOME owned by another user.
+      HOME: /root
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: chromium
+            projects: chromium mobile-chrome
+          - group: firefox
+            projects: firefox
+          - group: webkit
+            projects: webkit
+          - group: mobile-safari
+            projects: mobile-safari
 
     steps:
     - uses: actions/checkout@v5
@@ -88,19 +201,52 @@ jobs:
     - name: Install dependencies
       run: npm ci
 
-    - name: Install Playwright browsers
-      run: npx playwright install --with-deps chromium firefox webkit
-
-    - name: Start DynamoDB Local
-      run: docker compose up -d dynamodb-local
-
     - name: Run end-to-end tests
-      run: npm run test:e2e
+      env:
+        PROJECTS: ${{ matrix.projects }}
+        EVENT_NAME: ${{ github.event_name }}
+        E2E_SPECS: ${{ needs.test.outputs.e2e_specs }}
+      shell: bash
+      run: |
+        read -ra projects <<< "$PROJECTS"
+        if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$E2E_SPECS" ]; then
+          read -ra specs <<< "$E2E_SPECS"
+          npm run test:e2e -- "${projects[@]/#/--project=}" "${specs[@]}"
+        else
+          npm run test:e2e -- "${projects[@]/#/--project=}"
+        fi
 
     - name: Upload Playwright report
-      if: ${{ !cancelled() }}
+      if: ${{ always() }}
       uses: actions/upload-artifact@v7
       with:
-        name: playwright-report
+        name: playwright-report-${{ matrix.group }}
         path: playwright-report/
         retention-days: 14
+
+  e2e:
+    name: Playwright end-to-end tests
+    runs-on: ubuntu-latest
+    needs: [test, e2e-project]
+    if: ${{ always() && !cancelled() }}
+    timeout-minutes: 5
+    steps:
+    - name: Check every project passed
+      env:
+        EVENT_NAME: ${{ github.event_name }}
+        TEST_RESULT: ${{ needs.test.result }}
+        RUN_E2E: ${{ needs.test.outputs.run_e2e }}
+        E2E_RESULT: ${{ needs.e2e-project.result }}
+        SELECTION_REASON: ${{ needs.test.outputs.reason }}
+      shell: bash
+      run: |
+        if [ "$E2E_RESULT" = "success" ]; then
+          exit 0
+        fi
+        if [ "$EVENT_NAME" = "pull_request" ] && [ "$TEST_RESULT" = "success" ] && [ "$RUN_E2E" = "false" ] && [ "$E2E_RESULT" = "skipped" ]; then
+          printf 'Playwright e2e not required for this PR (%s).\n' "$SELECTION_REASON"
+          exit 0
+        fi
+        printf 'Playwright e2e failed or did not run (event=%s test=%s run_e2e=%s e2e=%s).\n' \
+          "$EVENT_NAME" "$TEST_RESULT" "$RUN_E2E" "$E2E_RESULT" >&2
+        exit 1

@@ -8,11 +8,12 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "jest --runInBand",
+    "test": "jest",
     "test:watch": "jest --watch",
-    "test:coverage": "jest --runInBand --coverage",
+    "test:coverage": "jest --coverage",
     "test:e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui",
+    "usage-report": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/usage-report.mjs",
     "postinstall": "patch-package"
   },
   "dependencies": {
@@ -35,6 +36,7 @@
     "write-excel-file": "4.1.1"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.0",
     "@playwright/test": "^1.65.1",
     "@testing-library/dom": "^10.4.1",
     "@testing-library/jest-dom": "^6.9.1",
@@ -42,7 +44,9 @@
     "@testing-library/user-event": "^14.6.1",
     "eslint": "^9",
     "eslint-config-next": "^16.2.10",
+    "eslint-plugin-jsx-a11y": "6.10.2",
     "jest": "^30.4.2",
+    "jest-axe": "11.0.0",
     "jest-environment-jsdom": "^30.4.1"
   },
   "overrides": {

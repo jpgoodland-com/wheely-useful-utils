@@ -58,17 +58,14 @@ resource "aws_lb_target_group" "app" {
   # are short.
   deregistration_delay = 30
 
-  # /api/health returns 200 without auth or data calls.
-  # The matcher stays 200-399 for one release: CI applies Terraform before it
-  # deploys the new image, and the old image answers this path with an HTTPS
-  # redirect (301). Tighten it to "200" once /api/health is live, so a redirect
-  # can no longer pass for a healthy task.
+  # /api/health returns 200 without auth or data calls. Only 200 counts,
+  # so an HTTPS redirect (301) can't pass for a healthy task.
   health_check {
     path                = "/api/health"
     interval            = 30
     healthy_threshold   = 2
     unhealthy_threshold = 3
-    matcher             = "200-399"
+    matcher             = "200"
   }
 
   tags = { Name = "${var.app_name}-tg" }

@@ -32,9 +32,9 @@ const providers = [
         />
       </svg>
     ),
-    bgColor: "rgba(255, 255, 255, 0.06)",
-    hoverBg: "rgba(255, 255, 255, 0.12)",
-    borderColor: "rgba(255, 255, 255, 0.15)",
+    bgColor: "rgb(var(--tint-rgb) / 0.06)",
+    hoverBg: "rgb(var(--tint-rgb) / 0.12)",
+    borderColor: "rgb(var(--tint-rgb) / 0.15)",
   },
   {
     name: "Microsoft",
@@ -47,9 +47,9 @@ const providers = [
         <rect x="12" y="12" width="10" height="10" fill="#ffb900"/>
       </svg>
     ),
-    bgColor: "rgba(255, 255, 255, 0.06)",
-    hoverBg: "rgba(255, 255, 255, 0.12)",
-    borderColor: "rgba(255, 255, 255, 0.15)",
+    bgColor: "rgb(var(--tint-rgb) / 0.06)",
+    hoverBg: "rgb(var(--tint-rgb) / 0.12)",
+    borderColor: "rgb(var(--tint-rgb) / 0.15)",
   },
   {
     name: "GitHub",
@@ -59,20 +59,21 @@ const providers = [
         <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0 0 24 12c0-6.63-5.37-12-12-12z"/>
       </svg>
     ),
-    bgColor: "rgba(255, 255, 255, 0.06)",
-    hoverBg: "rgba(255, 255, 255, 0.12)",
-    borderColor: "rgba(255, 255, 255, 0.15)",
+    bgColor: "rgb(var(--tint-rgb) / 0.06)",
+    hoverBg: "rgb(var(--tint-rgb) / 0.12)",
+    borderColor: "rgb(var(--tint-rgb) / 0.15)",
   },
 ];
 
-export default function SocialLoginButtons() {
+/** `next`: a same-site path to return to after sign-in (e.g. an invitation). */
+export default function SocialLoginButtons({ next } = {}) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
       {providers.map((p) => (
         <a
           key={p.slug}
           id={`social-login-${p.slug}`}
-          href={`/api/auth/oauth/${p.slug}`}
+          href={`/api/auth/oauth/${p.slug}${next && next !== "/dashboard" ? `?next=${encodeURIComponent(next)}` : ""}`}
           style={{
             display: "flex",
             alignItems: "center",
@@ -93,7 +94,7 @@ export default function SocialLoginButtons() {
           onMouseEnter={(e) => {
             e.currentTarget.style.background = p.hoverBg;
             e.currentTarget.style.transform = "translateY(-1px)";
-            e.currentTarget.style.boxShadow = "0 4px 12px rgba(0,0,0,0.2)";
+            e.currentTarget.style.boxShadow = "0 4px 12px rgb(var(--shade-rgb) / 0.2)";
           }}
           onMouseLeave={(e) => {
             e.currentTarget.style.background = p.bgColor;

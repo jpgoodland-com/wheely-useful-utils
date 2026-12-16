@@ -11,6 +11,8 @@ import { PutCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import crypto from "crypto";
 import { isAllowlistedAdmin } from "@/lib/users/adminAllowlist";
 import { findUserByEmail, findUserByUsername, isKeyTaken, normalizeEmail, USERNAME_RE } from "@/lib/users/identity";
+import { logError } from "@/lib/errorLog";
+import { recordMetric } from "@/lib/metrics";
 
 /**
  * GET /api/auth/callback/[provider]
@@ -168,6 +170,7 @@ export async function GET(req, { params }) {
 
       user = userItem;
       await recordAudit(req, { action: "account.created", actorUserId: userId, details: { method: `oauth:${provider}` } });
+      void recordMetric("account.created", { userId });
     }
 
     const next = safeNextPath(cookieStore.get("oauth_next")?.value, "/dashboard");
@@ -187,7 +190,7 @@ export async function GET(req, { params }) {
     return clearFlowCookies(response);
   } catch (error) {
     // Message only: errors can carry token or profile details.
-    console.error(`OAuth callback error (${provider}):`, error?.message);
+    logError("oauth_callback_failed", error, { provider });
     return fail("oauth_failed");
   }
 }

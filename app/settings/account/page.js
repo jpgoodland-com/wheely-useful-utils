@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/AuthContext";
 import Link from "next/link";
 import { UserX, ChevronRight } from "lucide-react";
-import { TransferOwnershipDialog } from "@/components/capacity/TransferOwnershipDialog";
+import { DeletionDecisionsDialog } from "@/components/DeletionDecisionsDialog";
 import { useReauth } from "@/components/ReauthDialog";
 
 export default function AccountSettingsPage() {
@@ -19,39 +19,39 @@ export default function AccountSettingsPage() {
     }
   }, [user, loading, router]);
 
-  // Capacity plans other people can edit need a transfer-or-delete decision
-  // before the account can be deleted.
-  const [planReview, setPlanReview] = useState(null);
+  // Capacity plans other people can edit, and organizations with other
+  // members, need a transfer-or-delete decision before the account goes.
+  const [review, setReview] = useState(null); // { planReview, orgReview }
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState("");
 
-  const loadPlanReview = async () => {
-    const res = await fetch("/api/capacity-plans/deletion-review");
-    if (!res.ok) throw new Error("review");
-    return res.json();
+  const loadReview = async () => {
+    const [plans, orgs] = await Promise.all([fetch("/api/capacity-plans/deletion-review"), fetch("/api/orgs/deletion-review")]);
+    if (!plans.ok || !orgs.ok) throw new Error("review");
+    return { planReview: await plans.json(), orgReview: await orgs.json() };
   };
 
-  const deleteAccount = async (capacityPlanDecisions = {}) => {
+  const deleteAccount = async ({ capacityPlanDecisions = {}, orgDecisions = {} } = {}) => {
     setDeleting(true);
     setDeleteError("");
     try {
       const res = await fetchWithReauth("/api/auth/delete-account", {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ capacityPlanDecisions }),
+        body: JSON.stringify({ capacityPlanDecisions, orgDecisions }),
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
-        setPlanReview(null);
+        setReview(null);
         alert("Your account and data have been successfully deleted.");
         logoutLocally();
         return;
       }
-      if (res.status === 409 && data.plansRequiringDecision) {
-        // Someone gained edit access since the review; ask again.
-        setPlanReview(await loadPlanReview());
-        setDeleteError("Your plans changed since you started. Please review them again.");
-      } else if (planReview) {
+      if (res.status === 409 && (data.plansRequiringDecision || data.orgsRequiringDecision)) {
+        // Someone gained access or joined since the review; ask again.
+        setReview(await loadReview());
+        setDeleteError("Your plans or organizations changed since you started. Please review them again.");
+      } else if (review) {
         setDeleteError(data.error || "Failed to delete account.");
       } else {
         alert(`Error: ${data.error || "Failed to delete account."}`);
@@ -64,24 +64,27 @@ export default function AccountSettingsPage() {
   };
 
   const handleDeleteAccount = async () => {
-    let review;
+    let found;
     try {
-      review = await loadPlanReview();
+      found = await loadReview();
     } catch {
-      alert("Error: Couldn't check your capacity plans. Please try again.");
+      alert("Error: Couldn't check your capacity plans and organizations. Please try again.");
       return;
     }
-    if (review.needsDecision.length > 0) {
+    if (found.planReview.needsDecision.length > 0 || found.orgReview.needsDecision.length > 0) {
       setDeleteError("");
-      setPlanReview(review);
+      setReview(found);
       return;
     }
-    const plans = review.autoDelete.length
-      ? `\n\nThese capacity plans will also be deleted: ${review.autoDelete.map((p) => p.name).join(", ")}.`
+    const plans = found.planReview.autoDelete.length
+      ? `\n\nThese capacity plans will also be deleted: ${found.planReview.autoDelete.map((p) => p.name).join(", ")}.`
+      : "";
+    const orgs = found.orgReview.autoDelete.length
+      ? `\n\nThese organizations will also be deleted: ${found.orgReview.autoDelete.map((o) => o.name).join(", ")}.`
       : "";
     if (
       !confirm(
-        `Are you sure you want to permanently delete your account and all associated data? This action cannot be undone.${plans}`
+        `Are you sure you want to permanently delete your account and all associated data? This action cannot be undone.${plans}${orgs}`
       )
     )
       return;
@@ -95,12 +98,12 @@ export default function AccountSettingsPage() {
   return (
     <div>
       {reauthDialog}
-      <nav className="breadcrumb">
+      <nav className="breadcrumb" aria-label="Breadcrumb">
         <Link href="/dashboard">Dashboard</Link>
-        <ChevronRight size={14} className="separator" />
+        <ChevronRight size={14} className="separator" aria-hidden="true" />
         <Link href="/settings">Settings</Link>
-        <ChevronRight size={14} className="separator" />
-        <span>Account</span>
+        <ChevronRight size={14} className="separator" aria-hidden="true" />
+        <span aria-current="page">Account</span>
       </nav>
 
       <div className="page-header">
@@ -110,14 +113,7 @@ export default function AccountSettingsPage() {
       {/* Profile Info */}
       <div className="glass-panel mb-8" style={{ padding: "1.5rem" }}>
         <h3 style={{ margin: "0 0 1rem" }}>Profile</h3>
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "auto 1fr",
-            gap: "0.5rem 1.5rem",
-            fontSize: "0.925rem",
-          }}
-        >
+        <div className="detail-grid">
           <span style={{ color: "var(--text-muted)" }}>Name</span>
           <span>
             {user.firstName
@@ -164,12 +160,13 @@ export default function AccountSettingsPage() {
         </button>
       </div>
 
-      {planReview && (
-        <TransferOwnershipDialog
-          review={planReview}
+      {review && (
+        <DeletionDecisionsDialog
+          planReview={review.planReview}
+          orgReview={review.orgReview}
           busy={deleting}
           error={deleteError}
-          onCancel={() => setPlanReview(null)}
+          onCancel={() => setReview(null)}
           onConfirm={(decisions) => {
             if (confirm("Permanently delete your account and all associated data? This action cannot be undone.")) {
               deleteAccount(decisions);

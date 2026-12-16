@@ -29,8 +29,8 @@ function CoinThumb({ face, color }) {
           height: "28px",
           borderRadius: "50%",
           objectFit: "cover",
-          border: `1.5px solid ${color || "#e5e5ec"}`,
-          boxShadow: "0 2px 4px rgba(0,0,0,0.3)",
+          border: `1.5px solid ${color || "var(--coin-face-default)"}`,
+          boxShadow: "0 2px 4px rgb(var(--shade-rgb) / 0.3)",
           display: "block",
         }}
       />
@@ -47,8 +47,8 @@ function CoinThumb({ face, color }) {
           alignItems: "center",
           justifyContent: "center",
           fontSize: "1rem",
-          background: "rgba(255,255,255,0.08)",
-          border: `1.5px solid ${color || "#e5e5ec"}`,
+          background: "rgb(var(--tint-rgb) / 0.08)",
+          border: `1.5px solid ${color || "var(--coin-face-default)"}`,
         }}
       >
         {face.value}
@@ -66,9 +66,9 @@ function CoinThumb({ face, color }) {
         justifyContent: "center",
         fontSize: "0.75rem",
         fontWeight: 700,
-        background: color || "rgba(255,255,255,0.08)",
-        color: "#ffffff",
-        border: "1.5px solid rgba(255,255,255,0.2)",
+        background: color || "rgb(var(--tint-rgb) / 0.08)",
+        color: "var(--coin-label)",
+        border: "1.5px solid rgb(var(--tint-rgb) / 0.2)",
       }}
     >
       {face?.value || "H"}
@@ -169,6 +169,14 @@ export default function CoinFlipPage() {
     } catch (err) {
       setErrorMessage("Connection error");
       setIsFlipping(false);
+    }
+  };
+
+  // Coin cards act as buttons: Enter and Space select, like a native button.
+  const selectOnKey = (id) => (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      handleSelectActive(id);
     }
   };
 
@@ -283,15 +291,17 @@ export default function CoinFlipPage() {
       : 50;
   const tailsPercent = totalFlips > 0 ? 100 - headsPercent : 50;
 
+  // Coins the user owns or that are shared with them; only owned ones count toward the limit.
   const customConfigs = coinState.configs || [];
+  const ownedCount = coinState.ownedCount ?? customConfigs.length;
   const maxCustom = coinState.maxCustomConfigs || 5;
 
   return (
     <div style={{ maxWidth: "900px", margin: "0 auto" }}>
-      <nav className="breadcrumb">
+      <nav className="breadcrumb" aria-label="Breadcrumb">
         <Link href="/dashboard">Dashboard</Link>
-        <ChevronRight size={14} className="separator" />
-        <span>Coin Flip</span>
+        <ChevronRight size={14} className="separator" aria-hidden="true" />
+        <span aria-current="page">Coin Flip</span>
       </nav>
 
       <div className="page-header flex justify-between align-center" style={{ flexWrap: "wrap", gap: "1rem" }}>
@@ -332,7 +342,7 @@ export default function CoinFlipPage() {
             </span>
           ) : lastResults ? (
             <div
-              style={{ fontSize: "1.5rem", fontWeight: "700", textTransform: "capitalize", color: "#60a5fa" }}
+              style={{ fontSize: "1.5rem", fontWeight: "700", textTransform: "capitalize", color: "var(--accent-text)" }}
             >
               {lastResults.length === 1
                 ? `Landed on ${lastResults[0]}!`
@@ -368,7 +378,7 @@ export default function CoinFlipPage() {
           <div
             className="flex gap-1"
             style={{
-              background: "rgba(255,255,255,0.06)",
+              background: "rgb(var(--tint-rgb) / 0.06)",
               padding: "4px",
               borderRadius: "12px",
             }}
@@ -426,7 +436,7 @@ export default function CoinFlipPage() {
             style={{
               height: "8px",
               width: "100%",
-              background: "rgba(255,255,255,0.1)",
+              background: "rgb(var(--tint-rgb) / 0.1)",
               borderRadius: "4px",
               overflow: "hidden",
               display: "flex",
@@ -435,7 +445,7 @@ export default function CoinFlipPage() {
             <div
               style={{
                 width: `${headsPercent}%`,
-                background: "var(--accent-blue)",
+                background: "var(--accent-solid)",
                 transition: "width 0.3s ease",
               }}
             />
@@ -484,11 +494,11 @@ export default function CoinFlipPage() {
                       fontWeight: 700,
                       background:
                         r === "heads"
-                          ? "rgba(59,130,246,0.2)"
-                          : "rgba(236,72,153,0.2)",
-                      color: r === "heads" ? "#60a5fa" : "#f472b6",
+                          ? "rgb(var(--accent-rgb) / 0.2)"
+                          : "rgb(var(--accent-2-rgb) / 0.2)",
+                      color: r === "heads" ? "var(--accent-text)" : "var(--accent-2-text)",
                       border: `1px solid ${
-                        r === "heads" ? "#3b82f6" : "#ec4899"
+                        r === "heads" ? "var(--accent)" : "var(--accent-2)"
                       }`,
                     }}
                   >
@@ -506,13 +516,13 @@ export default function CoinFlipPage() {
           <div>
             <h3 style={{ fontSize: "1.15rem" }}>Choose Coin</h3>
             <span style={{ fontSize: "0.8rem", color: "var(--text-muted)" }}>
-              Custom coins: {customConfigs.length}/{maxCustom} saved
+              Custom coins: {ownedCount}/{maxCustom} saved
             </span>
           </div>
 
           <button
             onClick={openNewCoinEditor}
-            disabled={customConfigs.length >= maxCustom}
+            disabled={ownedCount >= maxCustom}
             className="btn btn-outline"
             style={{ minHeight: "40px" }}
           >
@@ -533,11 +543,16 @@ export default function CoinFlipPage() {
             return (
               <div
                 key={p.id}
+                role="button"
+                tabIndex={0}
+                aria-pressed={isSelected}
                 onClick={() => handleSelectActive(p.id)}
+                onKeyDown={selectOnKey(p.id)}
+                className="choice-card"
                 style={{
                   background: isSelected
-                    ? "rgba(59,130,246,0.15)"
-                    : "rgba(255,255,255,0.03)",
+                    ? "rgb(var(--accent-rgb) / 0.15)"
+                    : "rgb(var(--tint-rgb) / 0.03)",
                   border: isSelected
                     ? "2px solid var(--accent-blue)"
                     : "1px solid var(--glass-border)",
@@ -564,7 +579,7 @@ export default function CoinFlipPage() {
                     </div>
                   </div>
                 </div>
-                {isSelected && <Check size={18} style={{ color: "var(--accent-blue)", flexShrink: 0 }} />}
+                {isSelected && <Check size={18} aria-hidden="true" style={{ color: "var(--accent-blue)", flexShrink: 0 }} />}
               </div>
             );
           })}
@@ -572,27 +587,37 @@ export default function CoinFlipPage() {
           {/* User Custom Coins */}
           {customConfigs.map((c) => {
             const isSelected = activeCoin?.id === c.id;
+            // Roles come from the server: owner, manage (org admin), edit or view.
+            const canEdit = !c.role || ["owner", "manage", "edit"].includes(c.role);
+            const canDelete = !c.role || ["owner", "manage"].includes(c.role);
             return (
               <div
                 key={c.id}
-                onClick={() => handleSelectActive(c.id)}
                 style={{
                   background: isSelected
-                    ? "rgba(59,130,246,0.15)"
-                    : "rgba(255,255,255,0.03)",
+                    ? "rgb(var(--accent-rgb) / 0.15)"
+                    : "rgb(var(--tint-rgb) / 0.03)",
                   border: isSelected
                     ? "2px solid var(--accent-blue)"
                     : "1px solid var(--glass-border)",
                   borderRadius: "16px",
                   padding: "0.9rem 1rem",
-                  cursor: "pointer",
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "space-between",
+                  gap: "0.5rem",
                   transition: "all 0.2s ease",
                 }}
               >
-                <div style={{ display: "flex", alignItems: "center", gap: "0.75rem" }}>
+                <div
+                  role="button"
+                  tabIndex={0}
+                  aria-pressed={isSelected}
+                  onClick={() => handleSelectActive(c.id)}
+                  onKeyDown={selectOnKey(c.id)}
+                  className="choice-card"
+                  style={{ display: "flex", alignItems: "center", gap: "0.75rem", flex: 1, minWidth: 0, cursor: "pointer", borderRadius: "10px" }}
+                >
                   <div style={{ display: "flex", alignItems: "center" }}>
                     <CoinThumb face={c.heads} color={c.headsColor} />
                     <span style={{ marginLeft: "-8px", zIndex: 1 }}>
@@ -602,18 +627,18 @@ export default function CoinFlipPage() {
                   <div>
                     <div style={{ fontWeight: 600, fontSize: "0.95rem" }}>{c.name}</div>
                     <div style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
-                      Custom • {c.style ? c.style.charAt(0).toUpperCase() + c.style.slice(1) : "Classic"}
+                      {c.role && c.role !== "owner" ? "Shared" : "Custom"} • {c.style ? c.style.charAt(0).toUpperCase() + c.style.slice(1) : "Classic"}
                     </div>
                   </div>
                 </div>
 
                 <div className="flex align-center gap-1">
-                  {isSelected && <Check size={18} style={{ color: "var(--accent-blue)", marginRight: "2px" }} />}
+                  {isSelected && <Check size={18} aria-hidden="true" style={{ color: "var(--accent-blue)", marginRight: "2px" }} />}
+                  {canEdit && (
                   <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      openEditCoin(c);
-                    }}
+                    type="button"
+                    aria-label={`Edit ${c.name}`}
+                    onClick={() => openEditCoin(c)}
                     className="btn btn-outline"
                     style={{
                       border: "none",
@@ -622,13 +647,14 @@ export default function CoinFlipPage() {
                     }}
                     title="Edit custom coin"
                   >
-                    <Edit2 size={15} />
+                    <Edit2 size={15} aria-hidden="true" />
                   </button>
+                  )}
+                  {canDelete && (
                   <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleDeleteConfig(c.id);
-                    }}
+                    type="button"
+                    aria-label={`Delete ${c.name}`}
+                    onClick={() => handleDeleteConfig(c.id)}
                     className="btn btn-outline"
                     style={{
                       border: "none",
@@ -637,8 +663,9 @@ export default function CoinFlipPage() {
                     }}
                     title="Delete custom coin"
                   >
-                    <Trash2 size={15} />
+                    <Trash2 size={15} aria-hidden="true" />
                   </button>
+                  )}
                 </div>
               </div>
             );
@@ -654,7 +681,7 @@ export default function CoinFlipPage() {
           onSave={handleSaveCoin}
           isSaving={isSaving}
           error={editorError}
-          customCount={customConfigs.length}
+          customCount={ownedCount}
           maxCustom={maxCustom}
         />
       )}

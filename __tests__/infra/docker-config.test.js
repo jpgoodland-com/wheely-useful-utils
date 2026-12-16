@@ -138,23 +138,37 @@ describe('Container & Docker Configuration Tests', () => {
   })
 
   describe('Deploy Workflow Image Build', () => {
-    it('builds with Buildx and an ECR registry layer cache that cannot fail the deploy', () => {
+    it('builds with Buildx and a separate mutable ECR layer cache that cannot fail the deploy', () => {
       expect(deployWorkflow).toMatch(/uses: docker\/setup-buildx-action@v\d+/)
       expect(deployWorkflow).toMatch(/uses: docker\/build-push-action@v\d+/)
       // workflow_run jobs get read-only GitHub Actions cache tokens, so type=gha can't be written.
       expect(deployWorkflow).not.toMatch(/type=gha\b/)
-      expect(deployWorkflow).toMatch(/cache-from: type=registry,ref=[^\n]+:buildcache$/m)
+      expect(deployWorkflow).toMatch(/ECR_CACHE_REPOSITORY:\s+wheel-app-buildcache/)
+      expect(deployWorkflow).toMatch(/cache-from: type=registry,ref=[^\n]+ECR_CACHE_REPOSITORY[^\n]+:buildcache$/m)
       const cacheTo = deployWorkflow.match(/cache-to: ([^\n]+)/)?.[1] ?? ''
-      expect(cacheTo).toMatch(/^type=registry,ref=[^,]+:buildcache,/)
+      expect(cacheTo).toMatch(/^type=registry,ref=[^,]+ECR_CACHE_REPOSITORY[^,]+:buildcache,/)
       expect(cacheTo).toContain('mode=max')
       expect(cacheTo).toContain('image-manifest=true')
       expect(cacheTo).toContain('ignore-error=true')
     })
 
-    it('pushes the image ECS deploys, before forcing the new deployment', () => {
+    it('pushes an immutable commit-SHA image and registers a new ECS task definition before updating the service', () => {
       expect(deployWorkflow).toMatch(/push: true/)
-      expect(deployWorkflow).toContain('tags: ${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:latest')
-      expect(deployWorkflow.indexOf('docker/build-push-action')).toBeLessThan(deployWorkflow.indexOf('--force-new-deployment'))
+      expect(deployWorkflow).not.toMatch(/:latest\b/)
+      expect(deployWorkflow).not.toContain('--force-new-deployment')
+      expect(deployWorkflow).toMatch(/IMAGE_TAG:\s+\$\{\{\s*github\.event\.workflow_run\.head_sha \|\| github\.sha\s*\}\}/)
+      expect(deployWorkflow).toContain(
+        'tags: ${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ env.IMAGE_TAG }}'
+      )
+      expect(deployWorkflow.indexOf('docker/build-push-action')).toBeLessThan(
+        deployWorkflow.indexOf('aws ecs register-task-definition')
+      )
+      expect(deployWorkflow.indexOf('aws ecs register-task-definition')).toBeLessThan(
+        deployWorkflow.indexOf('aws ecs update-service')
+      )
+      expect(deployWorkflow.indexOf('aws ecs update-service')).toBeLessThan(
+        deployWorkflow.indexOf('aws ecs wait services-stable')
+      )
       expect(deployWorkflow).not.toMatch(/^\s*docker (build|push)\b/m)
     })
   })

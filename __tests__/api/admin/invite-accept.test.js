@@ -2,7 +2,7 @@ import { GET, POST } from '@/app/api/admin/invite/accept/route'
 
 jest.mock('@/lib/dynamodb', () => ({
   docClient: { send: jest.fn() },
-  TableNames: { Users: 'WheelApp_Users' },
+  TableNames: { Users: 'WheelApp_Users', Audit: 'WheelApp_Audit' },
 }))
 
 jest.mock('bcrypt', () => ({ hash: jest.fn().mockResolvedValue('hashed_password') }))
@@ -99,6 +99,7 @@ describe('POST /api/admin/invite/accept', () => {
       .mockResolvedValueOnce({ Items: [] })               // QueryCommand (username check)
       .mockResolvedValueOnce({})                          // PutCommand (primary user item)
       .mockResolvedValueOnce({})                          // PutCommand (username pointer)
+      .mockResolvedValueOnce({})                          // PutCommand (audit record)
       .mockResolvedValueOnce({})                          // DeleteCommand (delete invite)
 
     const res = await POST(makePostRequest({
@@ -111,8 +112,8 @@ describe('POST /api/admin/invite/accept', () => {
     expect(res.status).toBe(200)
     expect(body.success).toBe(true)
     expect(body.message).toMatch(/account created/i)
-    // Verify: GetCommand + QueryCommand*2 + PutCommand*2 + DeleteCommand = 6 calls
-    expect(docClient.send).toHaveBeenCalledTimes(6)
+    // Verify: GetCommand + QueryCommand*2 + PutCommand*3 (user, pointer, audit) + DeleteCommand = 7 calls
+    expect(docClient.send).toHaveBeenCalledTimes(7)
   })
 
   // ── Validation ───────────────────────────────────────────────────────────
@@ -293,6 +294,7 @@ describe('POST /api/admin/invite/accept', () => {
       .mockResolvedValueOnce({ Items: [] })               // QueryCommand (username check)
       .mockResolvedValueOnce({})                          // PutCommand (primary)
       .mockResolvedValueOnce({})                          // PutCommand (username pointer)
+      .mockResolvedValueOnce({})                          // PutCommand (audit record)
       .mockResolvedValueOnce({})                          // DeleteCommand (invite)
 
     await POST(makePostRequest({
@@ -301,11 +303,11 @@ describe('POST /api/admin/invite/accept', () => {
       password: 'Str0ng!Passw0rd',
     }))
 
-    // The last call should be the DeleteCommand for the invite token
+    // The invite deletion should be the last call (the audit record is written before it)
     const calls = docClient.send.mock.calls
     const lastCallInput = calls[calls.length - 1][0].input
     expect(lastCallInput.Key.PK).toBe(`INVITE#${hashToken('validtoken123')}`)
-    expect(docClient.send).toHaveBeenCalledTimes(6)
+    expect(docClient.send).toHaveBeenCalledTimes(7)
   })
 
   // ── Security: filters INVITE# items from uniqueness checks ──────────────

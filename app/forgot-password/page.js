@@ -42,11 +42,11 @@ export default function ForgotPassword() {
             <div style={{
               display: "inline-flex", alignItems: "center", justifyContent: "center",
               width: "64px", height: "64px", borderRadius: "50%",
-              background: "rgba(16,185,129,0.12)", marginBottom: "1.5rem",
+              background: "rgb(var(--success-rgb) / 0.12)", marginBottom: "1.5rem",
             }}>
-              <CheckCircle size={36} color="#10b981" />
+              <CheckCircle size={36} style={{ color: "var(--success)" }} />
             </div>
-            <h2 style={{ color: "#10b981", marginBottom: "0.75rem" }}>Check Your Email</h2>
+            <h2 style={{ color: "var(--success)", marginBottom: "0.75rem" }}>Check Your Email</h2>
             <p style={{ marginBottom: "2rem" }}>
               If an account with <strong style={{ color: "var(--text-main)" }}>{email}</strong> exists,
               a password reset link has been sent. Check your inbox (and spam folder).
@@ -61,7 +61,7 @@ export default function ForgotPassword() {
               <div style={{
                 display: "inline-flex", alignItems: "center", justifyContent: "center",
                 width: "48px", height: "48px", borderRadius: "12px",
-                background: "rgba(59,130,246,0.12)", marginBottom: "1rem",
+                background: "rgb(var(--accent-rgb) / 0.12)", marginBottom: "1rem",
               }}>
                 <Mail size={24} style={{ color: "var(--accent-blue)" }} />
               </div>
@@ -86,7 +86,7 @@ export default function ForgotPassword() {
                 />
               </div>
 
-              {error && <div className="form-error mb-4">{error}</div>}
+              {error && <div className="form-error mb-4" role="alert">{error}</div>}
 
               <button
                 type="submit"

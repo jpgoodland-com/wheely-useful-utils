@@ -4,6 +4,10 @@
  * Real route handlers and the real shared limiter over fakeDynamo; the
  * per-task limiter is allowed through so only the shared limits are tested.
  */
+// Two cases run ~30 real login attempts each (bcrypt dummy compares): about
+// 1.5 s alone, but they can pass Jest's 5 s default when the full suite
+// saturates the CPU.
+jest.setTimeout(20_000);
 jest.mock("@/lib/dynamodb", () => {
   const { createFakeDynamo } = require("@/__tests__/helpers/fakeDynamo");
   return { docClient: createFakeDynamo(), TableNames: { Users: "WheelApp_Users" } };

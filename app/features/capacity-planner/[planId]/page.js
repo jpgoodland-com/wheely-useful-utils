@@ -73,12 +73,12 @@ function PlanPage() {
   };
 
   const breadcrumb = (
-    <nav className="breadcrumb">
+    <nav className="breadcrumb" aria-label="Breadcrumb">
       <Link href="/dashboard">Dashboard</Link>
-      <ChevronRight size={14} className="separator" />
+      <ChevronRight size={14} className="separator" aria-hidden="true" />
       <Link href="/features/capacity-planner">Team Capacity Planner</Link>
-      <ChevronRight size={14} className="separator" />
-      <span>{plan?.name || "Plan"}</span>
+      <ChevronRight size={14} className="separator" aria-hidden="true" />
+      <span aria-current="page">{plan?.name || "Plan"}</span>
     </nav>
   );
 

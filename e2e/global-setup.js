@@ -2,6 +2,7 @@
 // app's tables. Tests never talk to real AWS.
 const { execFileSync } = require("node:child_process");
 const path = require("node:path");
+const { discoverAppRoutes } = require("./routes");
 
 module.exports = async function globalSetup(config) {
   // Same env the web server gets (playwright.config.js), so the two can't drift.
@@ -45,38 +46,24 @@ module.exports = async function globalSetup(config) {
   await warmUp(config.projects[0].use.baseURL);
 };
 
-// next dev compiles a route on its first request, and pages that are open
-// while that happens can reload over and over, enough to trip the rate limiter.
-// Compiling every page up front, one at a time, keeps the tests out of that.
-const PAGES = [
-  "/",
-  "/login",
-  "/signup",
-  "/auth/mock",
-  "/dashboard",
-  "/settings",
-  "/settings/account",
-  "/settings/security",
-  "/features/coin-flip",
-  "/features/wheel",
-  "/features/wheel/warm-up",
-  "/features/capacity-planner",
-  "/features/capacity-planner/warm-up",
-  "/features/capacity-planner/aggregate",
-  "/wheel/warm-up",
-  // API routes compile on first use too (these answer 401 when signed out).
-  "/api/auth/me",
-  "/api/coin-flip",
-  "/api/wheels",
-  "/api/capacity-plans",
-];
-
+// next dev compiles a route on its first request, which stalls the shared dev
+// server and broadcasts Fast Refresh rebuilds to every open browser page.
+// Discover and compile every page and API route up front, one at a time, with
+// distinct client IPs so warming the whole route tree never trips proxy.js's
+// per-IP rate limits (e.g. auth-mutate 10/min, api-general 120/min).
 async function warmUp(baseURL) {
-  for (const path of PAGES) {
-    await fetch(new URL(path, baseURL), {
-      headers: { "x-forwarded-for": "10.0.0.1" },
+  const routes = discoverAppRoutes(path.join(__dirname, "..", "app"));
+  for (let i = 0; i < routes.length; i++) {
+    const ip = `10.0.${Math.floor(i / 250) + 1}.${(i % 250) + 1}`;
+    const res = await fetch(new URL(routes[i], baseURL), {
+      headers: { "x-forwarded-for": ip },
       redirect: "manual",
       signal: AbortSignal.timeout(120_000),
     });
+    // Release the body so ~100 sequential requests don't hold undici buffers.
+    await res.body?.cancel();
+    // A 5xx here usually means the route failed to compile; say so now
+    // instead of leaving it to surface as a confusing test failure later.
+    if (res.status >= 500) console.warn(`[e2e warm-up] ${routes[i]} answered ${res.status}`);
   }
 }

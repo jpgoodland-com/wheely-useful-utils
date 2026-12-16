@@ -41,8 +41,30 @@ test.describe("signed out", () => {
     page.on("request", (req) => {
       if (req.url().endsWith("/api/auth/signup")) posted = true;
     });
+    // The hint only renders when the click reaches React's submit handler. If
+    // the click lands before hydration the browser submits the form natively —
+    // a document navigation to the page, not the API — and the hint never
+    // appears. The form has no `method`, so that navigation is a GET (`/signup?`);
+    // POST is matched too in case a `method="post"` is ever added. On the happy
+    // path `preventDefault()` stops any document navigation, so this cannot
+    // false-trigger.
+    // Registered before the click and raced against the hint so that outcome
+    // fails with this diagnosis instead of a bare visibility timeout.
+    const nativeSubmit = page
+      .waitForEvent("request", {
+        predicate: (req) =>
+          (req.method() === "GET" || req.method() === "POST") && req.resourceType() === "document",
+        timeout: 10_000,
+      })
+      .then(() => "native")
+      .catch(() => "none");
     await page.getByRole("button", { name: "Sign Up", exact: true }).click();
-    await expect(page.getByText(/At least 12 characters, .*uppercase/)).toBeVisible();
+    const hint = page.getByText(/At least 12 characters, .*uppercase/);
+    const outcome = await Promise.race([
+      hint.waitFor({ state: "visible", timeout: 10_000 }).then(() => "hint").catch(() => "no-hint"),
+      nativeSubmit,
+    ]);
+    expect(outcome, "a 'native' outcome means the click landed before hydration and the browser submitted the form itself").toBe("hint");
     expect(posted).toBe(false);
   });
 });

@@ -22,6 +22,8 @@ export const ACTION_LABELS = {
   "admin.role_revoked": "Admin rights removed",
   "admin.password_set": "Password set by an admin",
   "admin.invite_sent": "Invitation sent",
+  "admin.orgs_purged": "Deleted organizations purged",
+  "admin.metrics_viewed": "Usage metrics viewed",
 };
 
 /** The signed-in user's recent security events (from the audit trail). */

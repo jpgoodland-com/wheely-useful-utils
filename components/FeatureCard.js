@@ -35,14 +35,16 @@ export function FeatureCard({ name, description, icon, href, color, status }) {
         {isComingSoon ? (
           <span
             className={styles.badge}
-            style={{ background: "rgba(245,158,11,0.15)", color: "#f59e0b" }}
+            style={{ background: "rgb(var(--warning-rgb) / 0.15)", color: "var(--warning-text)" }}
           >
-            <Construction size={12} /> Coming Soon
+            <Construction size={12} aria-hidden="true" /> Coming Soon
           </span>
         ) : (
           <span
             className={styles.badge}
-            style={{ background: `${color}22`, color }}
+            // The feature colour alone isn't readable on its own tint, so
+            // the text is blended toward the theme's text colour.
+            style={{ background: `${color}22`, color: `color-mix(in srgb, ${color} 45%, var(--text-main))` }}
           >
             Live
           </span>

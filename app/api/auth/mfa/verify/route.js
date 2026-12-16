@@ -13,6 +13,7 @@ import {
   verifyLoginChallenge,
 } from "@/lib/mfa/store";
 import { challengeTokenFrom, clearChallengeCookie } from "@/lib/mfa/challengeCookie";
+import { logError } from "@/lib/errorLog";
 
 const METHODS = new Set(["totp", "recovery", "webauthn"]);
 
@@ -68,7 +69,7 @@ export async function POST(req) {
     return clearChallengeCookie(response);
   } catch (e) {
     if (e?.name === "ConditionalCheckFailedException") return expired();
-    console.error("MFA verify error:", e?.message);
+    logError("mfa_verify_failed", e);
     return NextResponse.json({ error: "Internal Error" }, { status: 500 });
   }
 }

@@ -1,5 +1,7 @@
 // @ts-check
+const crypto = require("node:crypto");
 const { defineConfig, devices } = require("@playwright/test");
+const { MFA_ADMIN_POOL, mfaAdminEmail } = require("./e2e/mfaAdmins");
 
 // End-to-end UX tests. Run with `npm run test:e2e`; see e2e/README.md.
 // The app runs under `next dev` because the mock OAuth sandbox (/auth/mock),
@@ -7,6 +9,12 @@ const { defineConfig, devices } = require("@playwright/test");
 const PORT = Number(process.env.E2E_PORT || 3100);
 const baseURL = `http://localhost:${PORT}`;
 const DYNAMODB_ENDPOINT = process.env.DYNAMODB_ENDPOINT || "http://localhost:8000";
+
+// One id per run, set before workers start so they inherit it. It keeps the
+// MFA admin accounts (e2e/fixtures.js) new on every run, even against a
+// DynamoDB Local that still holds the last run's data.
+process.env.E2E_RUN_ID ||= crypto.randomBytes(4).toString("hex");
+const ADMIN_EMAILS = ["e2e-admin@example.com", ...Array.from({ length: MFA_ADMIN_POOL }, (_, i) => mfaAdminEmail(i))].join(",");
 
 // Playwright's Firefox build exits at launch on macOS 27 ("Could not find
 // profile folder"), so it runs in CI (Linux) and only locally when asked for.
@@ -26,7 +34,9 @@ module.exports = defineConfig({
   reporter: process.env.CI ? [["github"], ["html", { open: "never" }]] : [["list"], ["html", { open: "never" }]],
   use: {
     baseURL,
-    trace: "retain-on-failure",
+    // CI retries a failed test once, and that retry records the trace. Passing
+    // tests never pay for recording one. Locally (no retries) use --trace on.
+    trace: "on-first-retry",
     screenshot: "only-on-failure",
   },
   projects: [
@@ -52,7 +62,7 @@ module.exports = defineConfig({
       OAUTH_MOCK: "true",
       // No calls to Have I Been Pwned from CI.
       BREACHED_PASSWORD_CHECK: "off",
-      ADMIN_EMAILS: "e2e-admin@example.com",
+      ADMIN_EMAILS,
       DONATION_URL: "https://example.com/donate",
     },
   },

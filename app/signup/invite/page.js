@@ -115,7 +115,7 @@ function InviteForm() {
     <div style={{ display: "flex", justifyContent: "center", alignItems: "center", flex: 1, padding: "2rem" }}>
       <div className="glass-panel" style={{ width: "100%", maxWidth: "440px" }}>
         <div className="text-center" style={{ marginBottom: "1.5rem" }}>
-          <div style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", width: "48px", height: "48px", borderRadius: "12px", background: "rgba(59,130,246,0.15)", marginBottom: "0.75rem" }}>
+          <div style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", width: "48px", height: "48px", borderRadius: "12px", background: "rgb(var(--accent-rgb) / 0.15)", marginBottom: "0.75rem" }}>
             <Mail size={24} style={{ color: "var(--accent-blue)" }} />
           </div>
           <h2 style={{ margin: "0.5rem 0 0.25rem" }}>You&apos;re Invited!</h2>
@@ -124,24 +124,25 @@ function InviteForm() {
           </p>
         </div>
 
-        <div style={{ background: "rgba(59,130,246,0.08)", border: "1px solid rgba(59,130,246,0.2)", borderRadius: "10px", padding: "0.75rem 1rem", marginBottom: "1.5rem", fontSize: "0.875rem" }}>
+        <div style={{ background: "rgb(var(--accent-rgb) / 0.08)", border: "1px solid rgb(var(--accent-rgb) / 0.2)", borderRadius: "10px", padding: "0.75rem 1rem", marginBottom: "1.5rem", fontSize: "0.875rem" }}>
           <span style={{ color: "var(--text-muted)" }}>Email: </span>
           <span style={{ fontWeight: 500 }}>{inviteData?.email}</span>
         </div>
 
         {success ? (
-          <div style={{ background: "rgba(16,185,129,0.1)", border: "1px solid #10b981", borderRadius: "10px", padding: "1rem", textAlign: "center" }}>
-            <p style={{ color: "#34d399", fontWeight: 500, margin: 0 }}>{success}</p>
+          <div style={{ background: "rgb(var(--success-rgb) / 0.1)", border: "1px solid var(--success)", borderRadius: "10px", padding: "1rem", textAlign: "center" }}>
+            <p style={{ color: "var(--success-text)", fontWeight: 500, margin: 0 }}>{success}</p>
             <p style={{ fontSize: "0.85rem", marginTop: "0.5rem" }}>Redirecting to login...</p>
           </div>
         ) : (
           <form onSubmit={handleSubmit}>
             <div style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap" }}>
               <div className="form-group" style={{ flex: 1, minWidth: "140px" }}>
-                <label className="form-label">First Name</label>
+                <label className="form-label" htmlFor="invite-first-name">First Name</label>
                 <input
                   type="text"
                   className="form-input"
+                  id="invite-first-name"
                   value={firstName}
                   onChange={(e) => setFirstName(e.target.value)}
                   placeholder="First name"
@@ -149,10 +150,11 @@ function InviteForm() {
                 />
               </div>
               <div className="form-group" style={{ flex: 1, minWidth: "140px" }}>
-                <label className="form-label">Last Name</label>
+                <label className="form-label" htmlFor="invite-last-name">Last Name</label>
                 <input
                   type="text"
                   className="form-input"
+                  id="invite-last-name"
                   value={lastName}
                   onChange={(e) => setLastName(e.target.value)}
                   placeholder="Last name"
@@ -162,10 +164,11 @@ function InviteForm() {
             </div>
 
             <div className="form-group">
-              <label className="form-label">Username</label>
+              <label className="form-label" htmlFor="invite-username">Username</label>
               <input
                 type="text"
                 className="form-input"
+                id="invite-username"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 placeholder="Choose a username"
@@ -175,8 +178,9 @@ function InviteForm() {
             </div>
 
             <div className="form-group">
-              <label className="form-label">Password</label>
+              <label className="form-label" htmlFor="invite-password">Password</label>
               <PasswordInput
+                id="invite-password"
                 value={password}
                 onChange={(e) => { setPassword(e.target.value); setError(""); }}
                 placeholder="At least 12 characters"
@@ -187,8 +191,9 @@ function InviteForm() {
             </div>
 
             <div className="form-group">
-              <label className="form-label">Confirm Password</label>
+              <label className="form-label" htmlFor="invite-confirm-password">Confirm Password</label>
               <PasswordInput
+                id="invite-confirm-password"
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
                 placeholder="Re-enter your password"
@@ -197,7 +202,7 @@ function InviteForm() {
               />
             </div>
 
-            {error && <div className="form-error mb-4">{error}</div>}
+            {error && <div className="form-error mb-4" role="alert">{error}</div>}
 
             <button type="submit" className="btn btn-primary" style={{ width: "100%", marginTop: "0.5rem" }} disabled={submitting}>
               <UserPlus size={18} /> {submitting ? "Creating Account..." : "Create Account"}

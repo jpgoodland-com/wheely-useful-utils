@@ -1,5 +1,10 @@
 import { DELETE } from '@/app/api/auth/delete-account/route'
 
+jest.mock('@/lib/orgs/store', () => ({
+  getOrgDeletionReview: jest.fn(async () => ({ needsDecision: [], autoDelete: [], memberOf: 0 })),
+  deleteAllOrgData: jest.fn(async () => ({ orgsTransferred: 0, orgsDeleted: 0 })),
+  OrgDecisionRequiredError: class extends Error {},
+}))
 jest.mock('@/lib/audit', () => ({ recordAudit: jest.fn(async () => ({})) }))
 jest.mock('@/lib/dynamodb', () => ({
   docClient: { send: jest.fn() },
@@ -14,6 +19,9 @@ jest.mock('@/lib/session', () => ({ ...jest.requireActual('@/lib/session'), getS
 jest.mock('@/lib/sessions/store', () => ({ ...jest.requireActual('@/lib/sessions/store'), revokeAllSessions: jest.fn().mockResolvedValue(0) }))
 
 
+jest.mock('@/lib/wheels/store', () => ({ deleteAllWheelData: jest.fn(async () => ({ wheelsDeleted: 1 })) }))
+jest.mock('@/lib/access/lifecycle', () => ({ onUserDeleted: jest.fn(async () => {}) }))
+
 jest.mock('@/lib/capacity/store', () => ({
   ...jest.requireActual('@/lib/capacity/store'),
   deleteAllCapacityData: jest.fn(),
@@ -25,10 +33,7 @@ const { deleteAllCapacityData, DecisionRequiredError } = require('@/lib/capacity
 
 const session = { userId: 'u1', username: 'alice', email: 'alice@example.com', authAt: Date.now() }
 
-const existingWheels = [
-  { PK: 'WHEEL#w1', wheelId: 'w1', name: 'My Wheel', ownerId: 'u1' },
-  { PK: 'WHEEL#w2', wheelId: 'w2', name: 'Other Wheel', ownerId: 'u2' },
-]
+const existingWheels = []
 
 function makeRequest(body) {
   return new Request('http://localhost/api/auth/delete-account', {
@@ -45,6 +50,29 @@ beforeEach(() => {
 })
 
 describe('DELETE /api/auth/delete-account', () => {
+  it('stops with 409 orgsRequiringDecision before deleting anything when an owned org has other members', async () => {
+    const orgs = require('@/lib/orgs/store')
+    getSession.mockResolvedValue(session)
+    const candidate = { userId: 'u2', role: 'admin', fullName: 'Bob' }
+    orgs.getOrgDeletionReview.mockResolvedValueOnce({ needsDecision: [{ orgId: '11111111-1111-4111-8111-111111111111', name: 'Acme', candidates: [candidate] }], autoDelete: [], memberOf: 0 })
+    const res = await DELETE(makeRequest())
+    expect(res.status).toBe(409)
+    expect((await res.json()).orgsRequiringDecision[0].name).toBe('Acme')
+    expect(orgs.deleteAllOrgData).not.toHaveBeenCalled()
+    expect(docClient.send).not.toHaveBeenCalled()
+  })
+
+  it('passes org transfer decisions through', async () => {
+    const orgs = require('@/lib/orgs/store')
+    const orgId = '11111111-1111-4111-8111-111111111111'
+    getSession.mockResolvedValue(session)
+    orgs.getOrgDeletionReview.mockResolvedValueOnce({ needsDecision: [{ orgId, name: 'Acme', candidates: [{ userId: 'u2' }] }], autoDelete: [], memberOf: 0 })
+    docClient.send.mockResolvedValue({ Items: [] })
+    const res = await DELETE(makeRequest({ orgDecisions: { [orgId]: { action: 'transfer', newOwnerId: 'u2' } } }))
+    expect(res.status).toBe(200)
+    expect(orgs.deleteAllOrgData).toHaveBeenCalledWith('u1', { [orgId]: { action: 'transfer', newOwnerId: 'u2' } })
+  })
+
   it('requires a recent re-authentication and deletes nothing without it (H4)', async () => {
     getSession.mockResolvedValue({ ...session, authAt: Date.now() - 11 * 60 * 1000 })
     const res = await DELETE(makeRequest())
@@ -80,8 +108,11 @@ describe('DELETE /api/auth/delete-account', () => {
     const calls = docClient.send.mock.calls.map(call => call[0])
     const deletes = calls.filter(cmd => cmd.constructor.name === 'DeleteCommand').map(cmd => cmd.input.Key.PK)
 
-    expect(deletes).toContain('WHEEL#w1')
-    expect(deletes).not.toContain('WHEEL#w2')
+    // Wheels go through the wheel store, then shares to the account are removed.
+    const { deleteAllWheelData } = require('@/lib/wheels/store')
+    const { onUserDeleted } = require('@/lib/access/lifecycle')
+    expect(deleteAllWheelData).toHaveBeenCalledWith('u1')
+    expect(onUserDeleted).toHaveBeenCalledWith('u1')
     expect(deletes).toContain('USER#u1')
     expect(deletes).toContain('USER#USERNAME#alice')
 
@@ -126,30 +157,6 @@ describe('DELETE /api/auth/delete-account', () => {
     expect(deletes).toContain('USER#u2')
     // No USERNAME delete because there's no username
     expect(deletes.some(pk => pk.includes('USER#USERNAME#'))).toBe(false)
-  })
-
-  it('removes user from collaborator and viewer lists on other wheels', async () => {
-    getSession.mockResolvedValue(session)
-    const otherWheels = [
-      { PK: 'WHEEL#shared1', wheelId: 'shared1', name: 'Shared 1', ownerId: 'other-user', collaborators: ['u1', 'someone-else'], viewers: ['u1'] },
-      { PK: 'WHEEL#shared2', wheelId: 'shared2', name: 'Shared 2', ownerId: 'other-user', collaborators: ['someone-else'], viewers: [] },
-    ]
-
-    docClient.send.mockImplementation(async (command) => {
-      if (command.input?.IndexName === 'OwnerIdIndex') return { Items: [] }
-      if (command.constructor.name === 'ScanCommand') return { Items: otherWheels }
-      return {}
-    })
-
-    const res = await DELETE(makeRequest())
-    expect(res.status).toBe(200)
-
-    const calls = docClient.send.mock.calls.map(call => call[0])
-    const updates = calls.filter(cmd => cmd.constructor.name === 'UpdateCommand')
-    expect(updates).toHaveLength(1)
-    expect(updates[0].input.Key.PK).toBe('WHEEL#shared1')
-    expect(updates[0].input.ExpressionAttributeValues[':c']).toEqual(['someone-else'])
-    expect(updates[0].input.ExpressionAttributeValues[':v']).toEqual([])
   })
 
   it('returns 500 on DB error', async () => {

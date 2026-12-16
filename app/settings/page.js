@@ -4,7 +4,7 @@ import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/AuthContext";
 import Link from "next/link";
-import { User, ShieldCheck, ChevronRight, KeyRound } from "lucide-react";
+import { User, ShieldCheck, ChevronRight, KeyRound, Building2, Palette } from "lucide-react";
 
 export default function SettingsPage() {
   const router = useRouter();
@@ -40,6 +40,24 @@ export default function SettingsPage() {
       show: true,
     },
     {
+      id: "organizations",
+      name: "Organizations",
+      description: "Create or join organizations, invite people and manage members.",
+      icon: Building2,
+      href: "/settings/organizations",
+      color: "#8b5cf6",
+      show: true,
+    },
+    {
+      id: "appearance",
+      name: "Appearance",
+      description: "Light, dark, or match your device.",
+      icon: Palette,
+      href: "/settings/appearance",
+      color: "#06b6d4",
+      show: true,
+    },
+    {
       id: "admin",
       name: "Administration",
       description: "Manage users, roles, and platform settings.",
@@ -52,10 +70,10 @@ export default function SettingsPage() {
 
   return (
     <div>
-      <nav className="breadcrumb">
+      <nav className="breadcrumb" aria-label="Breadcrumb">
         <Link href="/dashboard">Dashboard</Link>
-        <ChevronRight size={14} className="separator" />
-        <span>Settings</span>
+        <ChevronRight size={14} className="separator" aria-hidden="true" />
+        <span aria-current="page">Settings</span>
       </nav>
 
       <div className="page-header">

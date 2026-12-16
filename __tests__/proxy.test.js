@@ -295,6 +295,43 @@ describe('proxy - Server Action probes', () => {
     const res = proxy(makeRequest('/', { protocol: 'https' }))
     expect(res.status).toBe(200)
   })
+
+  // Form-based Server Action probes carry no Next-Action header.
+  function formPost(pathname, contentType, body) {
+    return new NextRequest(`https://localhost${pathname}`, {
+      method: 'POST',
+      headers: { 'x-forwarded-for': '1.2.3.4', 'content-type': contentType },
+      body,
+    })
+  }
+
+  it.each([
+    ['/', 'application/x-www-form-urlencoded', '%24ACTION_ID_x=1'],
+    ['/login', 'application/x-www-form-urlencoded; charset=UTF-8', '%24ACTION_ID_x=1'],
+    ['/', 'multipart/form-data; boundary=b', '--b\r\nContent-Disposition: form-data; name="$ACTION_ID_x"\r\n\r\n\r\n--b--\r\n'],
+    ['/features/coin-flip', 'Multipart/Form-Data; boundary=b', '--b--\r\n'],
+  ])('returns 404 for a POST %s with %s and no Next-Action header', (pathname, contentType, body) => {
+    const res = proxy(formPost(pathname, contentType, body))
+    expect(res.status).toBe(404)
+    expect(checkRateLimit).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['/api/auth/login', 'application/json', '{}'],
+    ['/api/coin/config', 'multipart/form-data; boundary=b', '--b--\r\n'],
+    ['/api/auth/login', 'application/x-www-form-urlencoded', 'a=1'],
+  ])('leaves POST %s with %s to the route', (pathname, contentType, body) => {
+    const res = proxy(formPost(pathname, contentType, body))
+    expect(res.status).not.toBe(404)
+  })
+
+  it('leaves page POSTs with other content types and form GETs alone', () => {
+    expect(proxy(formPost('/', 'text/plain', 'x')).status).toBe(200)
+    const get = new NextRequest('https://localhost/?a=1', {
+      headers: { 'x-forwarded-for': '1.2.3.4', 'content-type': 'application/x-www-form-urlencoded' },
+    })
+    expect(proxy(get).status).toBe(200)
+  })
 })
 
 // ── ALB health check ─────────────────────────────────────────────────────────
@@ -335,5 +372,25 @@ describe('proxy - rate limit accounting', () => {
     proxy(makeRequest('/api/wheels/abc/spin'))
     const keys = checkRateLimit.mock.calls.map(([key]) => key.split(':')[0])
     expect(keys).toEqual(['global', 'spin'])
+  })
+})
+
+describe('proxy - org-share tier', () => {
+  const at = (pathname, method) => new NextRequest(`http://localhost${pathname}`, { method, headers: { 'x-forwarded-for': '1.2.3.4' } })
+  const tiers = () => checkRateLimit.mock.calls.map(([key]) => key.split(':')[0])
+
+  it('limits changes to org membership tightly', () => {
+    allowAll()
+    proxy(at('/api/orgs/o1/invites', 'POST'))
+    proxy(at('/api/orgs/o1/teams/t1/members', 'POST'))
+    proxy(at('/api/orgs/invites/accept', 'POST'))
+    expect(tiers()).toEqual(['global', 'org-share', 'global', 'org-share', 'global', 'org-share'])
+  })
+
+  it('treats reads of the same routes as general API traffic', () => {
+    allowAll()
+    proxy(at('/api/orgs/o1/members', 'GET'))
+    proxy(at('/api/orgs/o1/teams', 'GET'))
+    expect(tiers()).toEqual(['global', 'api-general', 'global', 'api-general'])
   })
 })

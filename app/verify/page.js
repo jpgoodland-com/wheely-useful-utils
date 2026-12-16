@@ -91,8 +91,8 @@ function VerifyContent() {
         
         {status === "success" && (
             <div className="flex flex-col align-center gap-4 text-center" style={{ width: "100%", alignItems: "center" }}>
-                <CheckCircle size={64} color="#10b981" style={{ marginBottom: "1rem" }} />
-                <h2 style={{ margin: 0, color: "#10b981" }}>Email Verified!</h2>
+                <CheckCircle size={64} style={{ color: "var(--success)", marginBottom: "1rem" }} />
+                <h2 style={{ margin: 0, color: "var(--success)" }}>Email Verified!</h2>
                 <p style={{ color: "var(--text-muted)", marginBottom: "2rem", marginTop: "1rem" }}>{message}</p>
                 <Link href="/login" className="btn btn-primary" style={{ display: "flex", justifyContent: "center", width: "100%", fontSize: "1.1rem" }}>
                     Proceed to Login
@@ -102,15 +102,15 @@ function VerifyContent() {
 
         {status === "error" && (
             <div className="flex flex-col align-center gap-4 text-center" style={{ width: "100%", alignItems: "center" }}>
-                <XCircle size={64} color="var(--accent-pink)" style={{ marginBottom: "1rem" }} />
+                <XCircle size={64} style={{ color: "var(--accent-pink)", marginBottom: "1rem" }} />
                 <h2 style={{ margin: 0, color: "var(--accent-pink)" }}>Verification Failed</h2>
                 <p style={{ color: "var(--text-muted)", marginBottom: "1.5rem", marginTop: "1rem" }}>{message}</p>
 
                 {showResend && (
                   <div style={{
                     width: "100%",
-                    background: "rgba(59,130,246,0.08)",
-                    border: "1px solid rgba(59,130,246,0.25)",
+                    background: "rgb(var(--accent-rgb) / 0.08)",
+                    border: "1px solid rgb(var(--accent-rgb) / 0.25)",
                     borderRadius: "10px",
                     padding: "1.25rem",
                     marginBottom: "1rem",
@@ -140,7 +140,7 @@ function VerifyContent() {
                       </button>
                     </form>
                     {resendMsg && (
-                      <p style={{ fontSize: "0.8rem", marginTop: "0.5rem", color: "#34d399" }}>{resendMsg}</p>
+                      <p style={{ fontSize: "0.8rem", marginTop: "0.5rem", color: "var(--success-text)" }}>{resendMsg}</p>
                     )}
                   </div>
                 )}

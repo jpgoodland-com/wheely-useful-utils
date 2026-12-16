@@ -1,24 +1,14 @@
-import { NextResponse } from "next/server";
-import { getSession } from "@/lib/session";
-import { deleteConfig, ConflictError } from "@/lib/coinStore";
+import { coinRoute } from "@/lib/coinHttp";
+import { deleteConfig } from "@/lib/coinStore";
 import { isValidConfigId } from "@/lib/coinConfig";
+import { AccessError, AccessNotFoundError } from "@/lib/access/store";
 
-export async function DELETE(req, { params }) {
-  try {
-    const session = await getSession();
-    if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-
+/** DELETE /api/coin-flip/config/:id: the owner (or an org admin) deletes a coin for everyone. */
+export function DELETE(req, { params }) {
+  return coinRoute(req, "DELETE coin-flip config error", async ({ session, json }) => {
     const { id } = await params;
-    if (!isValidConfigId(id)) return NextResponse.json({ error: "Invalid id" }, { status: 400 });
-
-    const removed = await deleteConfig(session.userId, id);
-    if (!removed) return NextResponse.json({ error: "Not Found" }, { status: 404 });
-    return NextResponse.json({ success: true });
-  } catch (error) {
-    if (error instanceof ConflictError) {
-      return NextResponse.json({ error: "Please retry" }, { status: 409 });
-    }
-    console.error("DELETE coin-flip config error", error);
-    return NextResponse.json({ error: "Internal Error" }, { status: 500 });
-  }
+    if (!isValidConfigId(id)) throw new AccessError("Invalid id");
+    if (!(await deleteConfig(session.userId, id))) throw new AccessNotFoundError("Not Found");
+    return json({ success: true });
+  });
 }

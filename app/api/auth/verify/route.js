@@ -3,6 +3,7 @@ import { docClient, TableNames } from "@/lib/dynamodb";
 import { GetCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { tokenMatchesHash } from "@/lib/tokens";
 import { isPrimaryUser } from "@/lib/users/identity";
+import { logError } from "@/lib/errorLog";
 
 // One reply for unknown users, wrong tokens and already-used links, so the
 // endpoint can't be used to probe user ids.
@@ -44,7 +45,7 @@ export async function POST(req) {
 
     return NextResponse.json({ success: true, message: "Email verified. You can now sign in." });
   } catch (error) {
-    console.error("Verification error:", error);
+    logError("verification_failed", error);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
 }

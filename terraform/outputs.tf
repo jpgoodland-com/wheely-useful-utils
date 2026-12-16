@@ -34,3 +34,8 @@ output "dashboard_url" {
   description = "CloudWatch operations dashboard"
   value       = "https://${var.aws_region}.console.aws.amazon.com/cloudwatch/home?region=${var.aws_region}#dashboards/dashboard/${aws_cloudwatch_dashboard.operations.dashboard_name}"
 }
+
+output "github_deploy_role_arn" {
+  description = "IAM role ARN for .github/workflows/deploy.yml (set as AWS_DEPLOY_ROLE_ARN repository variable)"
+  value       = aws_iam_role.github_deploy.arn
+}

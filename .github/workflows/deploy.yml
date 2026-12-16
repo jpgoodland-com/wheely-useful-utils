@@ -8,24 +8,54 @@ on:
   # Manual redeploy (e.g. after a failed run).
   workflow_dispatch:
 
+permissions:
+  contents: read
+  id-token: write
+
+# One deploy at a time; a newer one waits rather than racing the image push.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
 jobs:
   deploy:
     name: Build and Deploy
     runs-on: ubuntu-latest
+    environment: production
     # Only run if the Terraform workflow succeeded, or when run by hand
     if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
-    
+
     env:
       AWS_DEFAULT_REGION: ${{ vars.AWS_DEFAULT_REGION }}
       ECR_REPOSITORY: wheel-app
+      ECR_CACHE_REPOSITORY: wheel-app-buildcache
       ECS_CLUSTER: wheel-app
       ECS_SERVICE: wheel-app
-    
+      ECS_TASK_FAMILY: wheel-app
+      CONTAINER_NAME: wheel-app
+      # Immutable tag matching the exact commit checked out below.
+      IMAGE_TAG: ${{ github.event.workflow_run.head_sha || github.sha }}
+
     steps:
     - name: Checkout Code
       uses: actions/checkout@v5
+      with:
+        # Build the commit Terraform just applied (the tested tip of main),
+        # not whatever main points to now. A manual run builds main.
+        ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
-    - name: Configure AWS credentials
+    # Uses the GitHub OIDC deploy role once AWS_DEPLOY_ROLE_ARN is configured;
+    # falls back to access keys during migration. Exactly one of these two
+    # steps runs, so neither passes empty credential inputs.
+    - name: Configure AWS credentials (OIDC deploy role)
+      if: vars.AWS_DEPLOY_ROLE_ARN != ''
+      uses: aws-actions/configure-aws-credentials@v6
+      with:
+        role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+        aws-region: ${{ vars.AWS_DEFAULT_REGION }}
+
+    - name: Configure AWS credentials (access keys, pre-OIDC)
+      if: vars.AWS_DEPLOY_ROLE_ARN == ''
       uses: aws-actions/configure-aws-credentials@v6
       with:
         aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
@@ -36,24 +66,105 @@ jobs:
       id: login-ecr
       uses: aws-actions/amazon-ecr-login@v2
 
+    # ECR tags are immutable: if this commit's image was already pushed (e.g. on
+    # a manual redeploy or retry), reuse it instead of failing on TagAlreadyExists.
+    # Only ImageNotFoundException means "build it"; any other error (e.g.
+    # AccessDeniedException) fails here rather than after a full Docker build.
+    - name: Check for existing immutable image
+      id: check-image
+      run: |
+        set -uo pipefail
+        if digest=$(aws ecr describe-images \
+          --repository-name "$ECR_REPOSITORY" \
+          --image-ids "imageTag=$IMAGE_TAG" \
+          --query 'imageDetails[0].imageDigest' \
+          --output text 2>"$RUNNER_TEMP/describe-images.err"); then
+          if [ -n "$digest" ] && [ "$digest" != "None" ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "Image $ECR_REPOSITORY:$IMAGE_TAG already exists ($digest); skipping rebuild."
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+        elif grep -q 'ImageNotFoundException' "$RUNNER_TEMP/describe-images.err"; then
+          echo "exists=false" >> "$GITHUB_OUTPUT"
+        else
+          cat "$RUNNER_TEMP/describe-images.err" >&2
+          exit 1
+        fi
+
     - name: Set up Docker Buildx
+      if: steps.check-image.outputs.exists != 'true'
       uses: docker/setup-buildx-action@v4
 
-    # Layers are cached in ECR under the `buildcache` tag, so a deploy that
-    # doesn't change package-lock.json skips `npm ci`. The GitHub Actions
-    # cache can't be used here: GitHub issues read-only cache tokens to
-    # `workflow_run` jobs on the default branch, and buildx fails the build
+    # Layers are cached in a dedicated mutable ECR repository under the
+    # `buildcache` tag so the app repository stays strictly IMMUTABLE. The
+    # GitHub Actions cache can't be used here: GitHub issues read-only cache
+    # tokens to `workflow_run` jobs on the default branch, and buildx fails
     # when its cache export is denied. `ignore-error=true` keeps a cache
     # problem from blocking a deploy.
     - name: Build, tag, and push image to Amazon ECR
+      if: steps.check-image.outputs.exists != 'true'
       uses: docker/build-push-action@v7
       with:
         context: .
         push: true
-        tags: ${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:latest
-        cache-from: type=registry,ref=${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:buildcache
-        cache-to: type=registry,ref=${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:buildcache,mode=max,image-manifest=true,oci-mediatypes=true,ignore-error=true
+        tags: ${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ env.IMAGE_TAG }}
+        cache-from: type=registry,ref=${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_CACHE_REPOSITORY }}:buildcache
+        cache-to: type=registry,ref=${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_CACHE_REPOSITORY }}:buildcache,mode=max,image-manifest=true,oci-mediatypes=true,ignore-error=true
 
-    - name: Force new deployment of ECS service
+    - name: Register task definition and deploy to ECS
+      env:
+        ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
       run: |
-        aws ecs update-service --cluster $ECS_CLUSTER --service $ECS_SERVICE --force-new-deployment
+        set -euo pipefail
+        IMAGE_URI="${ECR_REGISTRY}/${ECR_REPOSITORY}:${IMAGE_TAG}"
+
+        aws ecs describe-task-definition \
+          --task-definition "$ECS_TASK_FAMILY" \
+          --query 'taskDefinition' \
+          --output json \
+          | jq --arg IMAGE "$IMAGE_URI" --arg NAME "$CONTAINER_NAME" '
+              del(
+                .taskDefinitionArn,
+                .revision,
+                .status,
+                .requiresAttributes,
+                .compatibilities,
+                .registeredAt,
+                .registeredBy,
+                .deregisteredAt
+              )
+              | .containerDefinitions |= map(if .name == $NAME then .image = $IMAGE else . end)
+            ' > task-def.json
+
+        jq -e --arg IMAGE "$IMAGE_URI" --arg NAME "$CONTAINER_NAME" \
+          '.containerDefinitions | any(.name == $NAME and .image == $IMAGE)' \
+          task-def.json >/dev/null
+
+        NEW_TASK_DEF_ARN=$(aws ecs register-task-definition \
+          --cli-input-json file://task-def.json \
+          --query 'taskDefinition.taskDefinitionArn' \
+          --output text)
+        echo "Registered task definition: $NEW_TASK_DEF_ARN ($IMAGE_URI)"
+
+        aws ecs update-service \
+          --cluster "$ECS_CLUSTER" \
+          --service "$ECS_SERVICE" \
+          --task-definition "$NEW_TASK_DEF_ARN" \
+          --no-cli-pager
+
+        aws ecs wait services-stable \
+          --cluster "$ECS_CLUSTER" \
+          --service "$ECS_SERVICE"
+
+        # Confirm the circuit breaker did not roll the service back to a prior revision.
+        RUNNING_TASK_DEF=$(aws ecs describe-services \
+          --cluster "$ECS_CLUSTER" \
+          --services "$ECS_SERVICE" \
+          --query 'services[0].taskDefinition' \
+          --output text)
+        if [ "$RUNNING_TASK_DEF" != "$NEW_TASK_DEF_ARN" ]; then
+          echo "Deployment rolled back: expected $NEW_TASK_DEF_ARN but service is running $RUNNING_TASK_DEF" >&2
+          exit 1
+        fi
+        echo "ECS service stable on $RUNNING_TASK_DEF"

@@ -1,17 +1,11 @@
-import { NextResponse } from "next/server";
-import { getSession } from "@/lib/session";
+import { coinRoute } from "@/lib/coinHttp";
 import { getCoinState } from "@/lib/coinStore";
 import { PRESETS, MAX_CUSTOM_CONFIGS } from "@/lib/coinConfig";
 
-export async function GET() {
-  try {
-    const session = await getSession();
-    if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-
+/** GET /api/coin-flip: presets, the coins the user owns or can use, the active coin and history. */
+export function GET(req) {
+  return coinRoute(req, "GET coin-flip error", async ({ session, json }) => {
     const state = await getCoinState(session.userId);
-    return NextResponse.json({ ...state, presets: PRESETS, maxCustomConfigs: MAX_CUSTOM_CONFIGS });
-  } catch (error) {
-    console.error("GET coin-flip error", error);
-    return NextResponse.json({ error: "Internal Error" }, { status: 500 });
-  }
+    return json({ ...state, presets: PRESETS, maxCustomConfigs: MAX_CUSTOM_CONFIGS });
+  });
 }

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getSession } from "@/lib/session";
 import { listSessions, revokeSession } from "@/lib/sessions/store";
 import { recordAudit } from "@/lib/audit";
+import { logError } from "@/lib/errorLog";
 
 /** DELETE /api/auth/sessions/:id: sign out one of your own sessions. */
 export async function DELETE(req, { params }) {
@@ -19,7 +20,7 @@ export async function DELETE(req, { params }) {
     await recordAudit(req, { action: "auth.session_revoked", actorUserId: session.userId, details: { current: sessionId === session.sessionId } });
     return NextResponse.json({ success: true, current: sessionId === session.sessionId });
   } catch (e) {
-    console.error("Revoke session error:", e?.message);
+    logError("revoke_session_failed", e);
     return NextResponse.json({ error: "Internal Error" }, { status: 500 });
   }
 }

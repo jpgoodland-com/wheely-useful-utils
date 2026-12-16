@@ -1,9 +1,9 @@
 // Security plan H3: server-side sessions that can be listed and revoked.
-const { test, expect, signIn, uniqueEmail } = require("./fixtures");
+const { test, expect, signIn, uniqueEmail, newContext } = require("./fixtures");
 
 /** A second, independent browser signed in as the same user. */
 async function secondBrowser(browser, baseURL, email) {
-  const context = await browser.newContext({
+  const context = await newContext(browser, {
     baseURL,
     extraHTTPHeaders: { "x-forwarded-for": `10.200.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}` },
   });
@@ -54,7 +54,7 @@ test.describe("sessions", () => {
     await page.request.post("/api/auth/logout");
 
     // Replaying the old cookie value from a fresh context gets nothing.
-    const replay = await page.context().browser().newContext();
+    const replay = await newContext(page.context().browser());
     await replay.addCookies([{ ...session }]);
     const res = await replay.request.get(`${baseURL}/api/auth/me`);
     expect((await res.json()).user).toBeNull();
@@ -70,5 +70,24 @@ test.describe("sessions", () => {
     expect(res.status()).toBe(404);
     expect((await (await victim.page.request.get("/api/auth/me")).json()).user).not.toBeNull();
     await victim.context.close();
+  });
+
+  // Regression: a failed sign-in check (aborted, 429, 500) used to count as
+  // "signed out", so protected pages sent signed-in users to /login. WebKit
+  // aborts the check when a navigation starts, which broke CI on 2026-11-23.
+  test.describe("a failed sign-in check doesn't sign the user out", () => {
+    for (const [label, fail] of [
+      ["an aborted request", (route) => route.abort("failed")],
+      ["a 429", (route) => route.fulfill({ status: 429, contentType: "application/json", body: JSON.stringify({ error: "Too many requests" }) })],
+    ]) {
+      test(`after ${label}`, async ({ page, user }) => {
+        let failed = 0;
+        await page.route("**/api/auth/me", (route) => (failed++ === 0 ? fail(route) : route.continue()));
+        await page.goto("/dashboard");
+        await expect(page.getByRole("heading", { name: `Welcome, ${user.name}` })).toBeVisible();
+        await expect(page).toHaveURL(/\/dashboard$/);
+        expect(failed).toBeGreaterThanOrEqual(2);
+      });
+    }
   });
 });

@@ -6,6 +6,8 @@ export async function GET() {
   if (!session) {
     return NextResponse.json({ user: null });
   }
-  const { sessionId: _sid, ...user } = session;
+  // The time left changes every second; the timeout warning asks
+  // /api/auth/session for it instead.
+  const { sessionId: _sid, expiresInMs: _left, canExtend: _canExtend, ...user } = session;
   return NextResponse.json({ user });
 }

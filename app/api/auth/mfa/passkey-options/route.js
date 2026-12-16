@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getPrimaryUser, loginPasskeyOptions, readLoginChallenge } from "@/lib/mfa/store";
 import { challengeTokenFrom } from "@/lib/mfa/challengeCookie";
+import { logError } from "@/lib/errorLog";
 
 /** POST /api/auth/mfa/passkey-options: WebAuthn options for the pending sign-in. */
 export async function POST(req) {
@@ -13,7 +14,7 @@ export async function POST(req) {
     }
     return NextResponse.json(await loginPasskeyOptions(token, challenge, user, req));
   } catch (e) {
-    console.error("Passkey options error:", e?.message);
+    logError("passkey_options_failed", e);
     return NextResponse.json({ error: "Internal Error" }, { status: 500 });
   }
 }

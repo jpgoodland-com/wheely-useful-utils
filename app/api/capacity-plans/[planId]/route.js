@@ -3,6 +3,7 @@ import { deletePlan, getPlanWithRole, updatePlanSettings } from "@/lib/capacity/
 import { CapacityError, normalizePlanConfig } from "@/lib/capacity/validate";
 import { errorResponse, json, MAX_SETTINGS_BYTES, planIdFrom, requireSession } from "@/lib/capacity/http";
 import { planView } from "@/lib/capacity/views";
+import { recordMetric } from "@/lib/metrics";
 
 // GET /api/capacity-plans/[planId] — plan, role, people and availability
 export async function GET(req, { params }) {
@@ -10,7 +11,9 @@ export async function GET(req, { params }) {
     const session = await requireSession();
     const planId = await planIdFrom(params);
     const { plan, role } = await getPlanWithRole(planId, session.userId);
-    return json(await planView(plan, role));
+    const view = await planView(plan, role);
+    void recordMetric("capacity.plan_opened", { userId: session.userId });
+    return json(view);
   } catch (error) {
     return errorResponse(error, "GET capacity plan error");
   }

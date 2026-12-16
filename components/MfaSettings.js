@@ -8,7 +8,7 @@ import { useReauth } from "@/components/ReauthDialog";
 /** Recovery codes are shown exactly once, right after they're created. */
 function RecoveryCodes({ codes, onDone }) {
   return (
-    <div role="region" aria-label="Your recovery codes" style={{ border: "1px solid var(--border-color, rgba(127,127,127,0.35))", borderRadius: "8px", padding: "1rem", marginTop: "1rem" }}>
+    <div role="region" aria-label="Your recovery codes" style={{ border: "1px solid var(--border-color, rgb(var(--mid-rgb) / 0.35))", borderRadius: "8px", padding: "1rem", marginTop: "1rem" }}>
       <strong>Save your recovery codes</strong>
       <p style={{ fontSize: "0.9rem" }}>
         Each code works once if you lose your authenticator. Store them somewhere safe: they won&apos;t be shown again.

@@ -14,9 +14,11 @@ import { RoleBadge } from "@/components/capacity/PlanConfigPanel";
 import styles from "@/components/capacity/Capacity.module.css";
 
 function PlanList({ title, plans, selected, onToggle, emptyText }) {
+  // aria-labelledby takes a space-separated id list, so the id can't contain spaces.
+  const headingId = `h-${title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
   return (
-    <section className={styles.section} aria-labelledby={`h-${title}`}>
-      <h3 id={`h-${title}`}>{title}</h3>
+    <section className={styles.section} aria-labelledby={headingId}>
+      <h3 id={headingId}>{title}</h3>
       {plans.length === 0 ? (
         <p className={styles.hint}>{emptyText}</p>
       ) : (
@@ -75,10 +77,10 @@ export default function CapacityPlannerPage() {
 
   return (
     <div>
-      <nav className="breadcrumb">
+      <nav className="breadcrumb" aria-label="Breadcrumb">
         <Link href="/dashboard">Dashboard</Link>
-        <ChevronRight size={14} className="separator" />
-        <span>Team Capacity Planner</span>
+        <ChevronRight size={14} className="separator" aria-hidden="true" />
+        <span aria-current="page">Team Capacity Planner</span>
       </nav>
 
       <div className="page-header">

@@ -154,8 +154,8 @@ export default function Signup() {
             <PasswordStrengthIndicator password={password} />
           </div>
           
-          {error && <div className="form-error mb-4">{error}</div>}
-          {successMsg && <div className="form-error mb-4" style={{ background: "rgba(16, 185, 129, 0.1)", color: "#34d399", border: "1px solid #10b981" }}>{successMsg}</div>}
+          {error && <div className="form-error mb-4" role="alert">{error}</div>}
+          {successMsg && <div className="form-error mb-4" role="status" style={{ background: "rgb(var(--success-rgb) / 0.1)", color: "var(--success-text)", border: "1px solid var(--success)" }}>{successMsg}</div>}
           
           <button type="submit" className="btn btn-primary w-100" style={{ width: "100%", marginTop: "1rem" }} disabled={loading}>
             {loading ? "Signing up..." : "Sign Up"}

@@ -8,6 +8,7 @@ import { startSession } from "@/lib/sessions/store";
 import { createLoginChallenge, getPrimaryUser, isMfaEnabled, mfaMethods } from "@/lib/mfa/store";
 import { setChallengeCookie } from "@/lib/mfa/challengeCookie";
 import { consumeSharedLimit, retryAfterSeconds } from "@/lib/sharedRateLimit";
+import { logError } from "@/lib/errorLog";
 
 // A real bcrypt hash of a random string. Comparing against it when the
 // account doesn't exist (or has no password) keeps the response time the
@@ -90,7 +91,7 @@ export async function POST(req) {
 
     return response;
   } catch (error) {
-    console.error("Login error:", error);
+    logError("login_failed", error);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }
 }

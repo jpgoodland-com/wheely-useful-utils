@@ -69,12 +69,12 @@ export default function WheelPage({ params }) {
 
   return (
     <div style={{ display: "flex", gap: "2rem", flexDirection: "column" }}>
-      <nav className="breadcrumb">
+      <nav className="breadcrumb" aria-label="Breadcrumb">
         <Link href="/dashboard">Dashboard</Link>
-        <ChevronRight size={14} className="separator" />
+        <ChevronRight size={14} className="separator" aria-hidden="true" />
         <Link href="/features/wheel">Spin the Wheel</Link>
-        <ChevronRight size={14} className="separator" />
-        <span>{wheel.name}</span>
+        <ChevronRight size={14} className="separator" aria-hidden="true" />
+        <span aria-current="page">{wheel.name}</span>
       </nav>
 
       <div className="flex justify-between align-center" style={{ flexWrap: "wrap" }}>
@@ -102,8 +102,8 @@ export default function WheelPage({ params }) {
             <div
               className="mb-4"
               style={{
-                background: "rgba(16, 185, 129, 0.2)",
-                border: "1px solid #10b981",
+                background: "rgb(var(--success-rgb) / 0.2)",
+                border: "1px solid var(--success)",
                 padding: "1rem",
                 borderRadius: "12px",
                 width: "100%",
@@ -114,18 +114,18 @@ export default function WheelPage({ params }) {
               <h3
                 style={{
                   margin: "0 0 0.5rem 0",
-                  color: "#34d399",
+                  color: "var(--success-text)",
                   textAlign: "center",
                 }}
               >
-                🎉 Winning Result{lastWinners.length > 1 ? "s" : ""} 🎉
+                <span aria-hidden="true">🎉 </span>Winning Result{lastWinners.length > 1 ? "s" : ""}<span aria-hidden="true"> 🎉</span>
               </h3>
               {lastWinners.length > 1 ? (
                 <ol
                   style={{
                     margin: 0,
                     paddingLeft: "1.5rem",
-                    color: "#f8fafc",
+                    color: "var(--text-main)",
                   }}
                 >
                   {lastWinners.map((w, i) => (
@@ -145,6 +145,13 @@ export default function WheelPage({ params }) {
               )}
             </div>
           )}
+
+          {/* Announces the result to screen readers (WCAG 4.1.3). It's always
+              in the page so the change is reliably read out. */}
+          <p role="status" className="sr-only">
+            {lastWinners.length === 1 && `The wheel landed on ${lastWinners[0].name}.`}
+            {lastWinners.length > 1 && `The wheel landed on ${lastWinners.map((w) => w.name).join(", ")}.`}
+          </p>
 
           <WheelSpinner
             categories={wheel.categories || []}
@@ -196,7 +203,7 @@ export default function WheelPage({ params }) {
                     key={c.id}
                     className="flex justify-between align-center"
                     style={{
-                      background: "rgba(0,0,0,0.2)",
+                      background: "rgb(var(--shade-rgb) / 0.2)",
                       padding: "0.5rem 1rem",
                       borderRadius: "8px",
                       flexWrap: "wrap",

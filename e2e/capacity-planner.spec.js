@@ -1,4 +1,13 @@
-const { test, expect } = require("./fixtures");
+const crypto = require("node:crypto");
+const { test, expect, signIn, uniqueEmail, newContext, joinOrgViaApi } = require("./fixtures");
+
+/** Same-origin JSON call from the page, as the app's own client code makes them. */
+async function api(page, method, url, body) {
+  return page.evaluate(async ({ method, url, body }) => {
+    const res = await fetch(url, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+    return { status: res.status, body: await res.json() };
+  }, { method, url, body });
+}
 
 async function createPlan(page, name) {
   await page.goto("/features/capacity-planner");
@@ -63,4 +72,44 @@ test.describe("team capacity planner", () => {
     await expect(page.getByRole("heading", { name: "Combined capacity" })).toBeVisible();
     await expect(page.getByRole("region", { name: "Combined capacity by team" }).getByText("Team Alpha")).toBeVisible();
   });
+});
+
+test("a plan shared with a team is editable by its members until they leave the org", async ({ page, user, browser, baseURL }) => {
+  test.slow(); // two signed-in browsers and an org: slow under next dev on CI runners
+  expect(user.email).toBeTruthy();
+  await createPlan(page, "Shared roadmap");
+  const planUrl = page.url();
+  const planId = planUrl.split("/").pop();
+
+  const orgName = `Plans ${crypto.randomBytes(3).toString("hex")}`;
+  const org = await api(page, "POST", "/api/orgs", { name: orgName });
+  expect(org.status).toBe(201);
+  const { orgId } = org.body;
+  const invite = await api(page, "POST", `/api/orgs/${orgId}/invites`, { kind: "link", role: "member", days: 7, maxUses: 2 });
+
+  const context = await newContext(browser, { baseURL, extraHTTPHeaders: { "x-forwarded-for": `10.230.${crypto.randomInt(250)}.${crypto.randomInt(250)}` } });
+  const bob = await context.newPage();
+  const bobEmail = uniqueEmail("planteam");
+  await signIn(bob, bobEmail, { "x-forwarded-for": `10.231.${crypto.randomInt(250)}.${crypto.randomInt(250)}` });
+  await joinOrgViaApi(bob, invite.body.link); // the join screen is covered in orgs.spec.js
+
+  const bobId = (await api(page, "GET", `/api/orgs/${orgId}/members`)).body.members.find((m) => m.role === "member").userId;
+  const team = await api(page, "POST", `/api/orgs/${orgId}/teams`, { name: "Planners" });
+  const teamId = team.body.team.teamId;
+  expect((await api(page, "POST", `/api/orgs/${orgId}/teams/${teamId}/members`, { userId: bobId })).status).toBe(201);
+  expect((await api(page, "PUT", `/api/access/plan/${planId}`, { principal: { type: "team", teamId }, role: "edit" })).status).toBe(200);
+
+  // Bob finds the plan among the plans he can edit, and can edit availability.
+  await bob.goto("/features/capacity-planner");
+  const editable = bob.getByRole("region", { name: "Plans I can edit" });
+  await editable.getByRole("link", { name: "Shared roadmap" }).click();
+  await expect(bob.getByRole("heading", { level: 2, name: "Shared roadmap" })).toBeVisible();
+  const grid = bob.getByRole("region", { name: "Capacity by team member and Sprint" });
+  await expect(grid.getByRole("button", { name: /Edit availability/ }).first()).toBeVisible();
+
+  // Removed from the org, he loses the plan at once.
+  expect((await api(page, "DELETE", `/api/orgs/${orgId}/members/${bobId}`)).status).toBe(200);
+  await bob.reload();
+  await expect(bob.getByRole("alert").filter({ hasText: "isn't shared with you" })).toBeVisible();
+  await context.close();
 });

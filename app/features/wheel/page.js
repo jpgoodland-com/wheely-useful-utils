@@ -17,6 +17,8 @@ import {
   Users,
 } from "lucide-react";
 
+const ROLE_LABELS = { owner: "Owner", manage: "Org admin", edit: "Collaborator", view: "Viewer" };
+
 export default function WheelFeature() {
   const router = useRouter();
   const { user, loading } = useAuth();
@@ -31,6 +33,8 @@ export default function WheelFeature() {
   const [searchResults, setSearchResults] = useState([]);
   const [isSearching, setIsSearching] = useState(false);
   const [selectedUser, setSelectedUser] = useState(null);
+  // Highlighted search result (-1 = none), for keyboard use of the list.
+  const [activeResult, setActiveResult] = useState(-1);
   const [activeWheelDetails, setActiveWheelDetails] = useState(null);
 
   const loadWheelDetails = async (wheelId) => {
@@ -59,6 +63,7 @@ export default function WheelFeature() {
         if (res.ok) {
           const data = await res.json();
           setSearchResults(data);
+          setActiveResult(-1);
         }
       } catch (e) {
       } finally {
@@ -248,6 +253,28 @@ export default function WheelFeature() {
     setSelectedUser(u);
     setShareIdentifier(u.email || u.username);
     setSearchResults([]);
+    setActiveResult(-1);
+  };
+
+  // Combobox keys for the share search: arrows move through the results,
+  // Enter picks the highlighted one (otherwise it submits the form as
+  // before), Escape closes the list.
+  const handleShareSearchKeyDown = (e) => {
+    if (!searchResults.length) return;
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setActiveResult((i) => (i + 1) % searchResults.length);
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setActiveResult((i) => (i <= 0 ? searchResults.length - 1 : i - 1));
+    } else if (e.key === "Enter" && activeResult >= 0) {
+      e.preventDefault();
+      handleSelectUser(searchResults[activeResult]);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      setSearchResults([]);
+      setActiveResult(-1);
+    }
   };
 
   const handleClearSelectedUser = () => {
@@ -342,10 +369,10 @@ export default function WheelFeature() {
 
   return (
     <div>
-      <nav className="breadcrumb">
+      <nav className="breadcrumb" aria-label="Breadcrumb">
         <Link href="/dashboard">Dashboard</Link>
-        <ChevronRight size={14} className="separator" />
-        <span>Spin the Wheel</span>
+        <ChevronRight size={14} className="separator" aria-hidden="true" />
+        <span aria-current="page">Spin the Wheel</span>
       </nav>
 
       <div className="page-header">
@@ -388,10 +415,9 @@ export default function WheelFeature() {
 
       <div className="wheels-grid">
         {wheels.map((w) => {
-          const isOwner = w.ownerId === user.userId;
-          const isCollaborator =
-            isOwner ||
-            (w.collaborators && w.collaborators.includes(user.userId));
+          // `role` comes from the server: owner, manage (org admin), edit or view.
+          const isOwner = w.role ? ["owner", "manage"].includes(w.role) : w.ownerId === user.userId;
+          const isCollaborator = isOwner || w.role === "edit";
           const isEditing = editingWheelId === w.wheelId;
 
           return (
@@ -408,21 +434,23 @@ export default function WheelFeature() {
                 <h3 style={{ margin: 0, fontSize: "1.25rem" }}>{w.name}</h3>
                 {isOwner && (
                   <button
+                    type="button"
                     onClick={() => deleteWheel(w.wheelId)}
                     className="btn btn-outline"
+                    aria-label={`Delete wheel ${w.name}`}
                     style={{
                       border: "none",
                       color: "var(--accent-pink)",
                       padding: "0.25rem 0.5rem",
                     }}
                   >
-                    <Trash2 size={18} />
+                    <Trash2 size={18} aria-hidden="true" />
                   </button>
                 )}
               </div>
 
               <p style={{ fontSize: "0.875rem", margin: 0 }}>
-                {isOwner ? "Role: Owner" : "Role: Shared Access"} •{" "}
+                Role: {ROLE_LABELS[w.role] || (isOwner ? "Owner" : "Shared Access")} •{" "}
                 {w.categories?.length || 0} Categories
               </p>
 
@@ -459,7 +487,7 @@ export default function WheelFeature() {
               {isEditing && (
                 <div
                   style={{
-                    background: "rgba(0,0,0,0.2)",
+                    background: "rgb(var(--shade-rgb) / 0.2)",
                     borderRadius: "12px",
                     padding: "1rem",
                     marginTop: "1rem",
@@ -503,7 +531,7 @@ export default function WheelFeature() {
                         key={c.id}
                         className="flex justify-between align-center"
                         style={{
-                          background: "rgba(255,255,255,0.05)",
+                          background: "rgb(var(--tint-rgb) / 0.05)",
                           padding: "0.5rem 0.75rem",
                           borderRadius: "6px",
                           flexWrap: "wrap",
@@ -550,7 +578,7 @@ export default function WheelFeature() {
                               color: "inherit",
                               fontSize: "0.9rem",
                               borderBottom:
-                                "1px dashed rgba(255,255,255,0.3)",
+                                "1px dashed rgb(var(--tint-rgb) / 0.3)",
                               outline: "none",
                               minWidth: "100px",
                               maxWidth: "100%",
@@ -617,7 +645,7 @@ export default function WheelFeature() {
                     <div
                       className="mt-8 pt-4"
                       style={{
-                        borderTop: "1px solid rgba(255,255,255,0.1)",
+                        borderTop: "1px solid rgb(var(--tint-rgb) / 0.1)",
                       }}
                     >
                       <h4
@@ -656,7 +684,7 @@ export default function WheelFeature() {
                                 display: "flex",
                                 alignItems: "center",
                                 justifyContent: "space-between",
-                                background: "rgba(0,0,0,0.25)",
+                                background: "rgb(var(--shade-rgb) / 0.25)",
                                 padding: "0.4rem 0.75rem",
                                 borderRadius: "8px",
                                 fontSize: "0.85rem",
@@ -675,8 +703,8 @@ export default function WheelFeature() {
                                     fontSize: "0.7rem",
                                     padding: "0.15rem 0.4rem",
                                     borderRadius: "4px",
-                                    background: "rgba(59,130,246,0.2)",
-                                    color: "#60a5fa",
+                                    background: "rgb(var(--accent-rgb) / 0.2)",
+                                    color: "var(--accent-text)",
                                   }}
                                 >
                                   Collaborator
@@ -705,7 +733,7 @@ export default function WheelFeature() {
                                 display: "flex",
                                 alignItems: "center",
                                 justifyContent: "space-between",
-                                background: "rgba(0,0,0,0.25)",
+                                background: "rgb(var(--shade-rgb) / 0.25)",
                                 padding: "0.4rem 0.75rem",
                                 borderRadius: "8px",
                                 fontSize: "0.85rem",
@@ -724,7 +752,7 @@ export default function WheelFeature() {
                                     fontSize: "0.7rem",
                                     padding: "0.15rem 0.4rem",
                                     borderRadius: "4px",
-                                    background: "rgba(148,163,184,0.2)",
+                                    background: "rgb(var(--neutral-rgb) / 0.2)",
                                     color: "var(--text-muted)",
                                   }}
                                 >
@@ -772,7 +800,7 @@ export default function WheelFeature() {
                                 display: "flex",
                                 alignItems: "center",
                                 justifyContent: "space-between",
-                                background: "rgba(59,130,246,0.15)",
+                                background: "rgb(var(--accent-rgb) / 0.15)",
                                 border: "1px solid var(--accent-blue)",
                                 borderRadius: "8px",
                                 padding: "0.45rem 0.75rem",
@@ -787,6 +815,7 @@ export default function WheelFeature() {
                               </span>
                               <button
                                 type="button"
+                                aria-label={`Clear ${selectedUser.fullName}`}
                                 onClick={handleClearSelectedUser}
                                 style={{
                                   background: "transparent",
@@ -796,7 +825,7 @@ export default function WheelFeature() {
                                   padding: "2px",
                                 }}
                               >
-                                <X size={14} />
+                                <X size={14} aria-hidden="true" />
                               </button>
                             </div>
                           ) : (
@@ -810,8 +839,15 @@ export default function WheelFeature() {
                                     fontSize: "0.85rem",
                                   }}
                                   placeholder="Search name, username, or email..."
+                                  aria-label={`Share ${w.name} with (name, username or email)`}
                                   value={shareIdentifier}
                                   onChange={(e) => setShareIdentifier(e.target.value)}
+                                  onKeyDown={handleShareSearchKeyDown}
+                                  role="combobox"
+                                  aria-autocomplete="list"
+                                  aria-expanded={searchResults.length > 0}
+                                  aria-controls={`share-results-${w.wheelId}`}
+                                  aria-activedescendant={activeResult >= 0 ? `share-result-${w.wheelId}-${activeResult}` : undefined}
                                   required
                                 />
                                 <Search
@@ -838,40 +874,47 @@ export default function WheelFeature() {
 
                               {/* Autocomplete Dropdown */}
                               {searchResults.length > 0 && (
-                                <div
+                                <ul
+                                  id={`share-results-${w.wheelId}`}
+                                  role="listbox"
+                                  aria-label="Matching people"
                                   style={{
+                                    listStyle: "none",
+                                    margin: 0,
+                                    padding: 0,
                                     position: "absolute",
                                     top: "calc(100% + 4px)",
                                     left: 0,
                                     right: 0,
                                     zIndex: 50,
-                                    background: "#0f172a",
+                                    background: "var(--surface-solid)",
                                     border: "1px solid var(--glass-border)",
                                     borderRadius: "8px",
-                                    boxShadow: "0 10px 25px rgba(0,0,0,0.5)",
+                                    boxShadow: "0 10px 25px rgb(var(--shade-rgb) / 0.5)",
                                     maxHeight: "180px",
                                     overflowY: "auto",
                                   }}
                                 >
-                                  {searchResults.map((result) => (
-                                    <div
+                                  {searchResults.map((result, i) => (
+                                    // Options are picked by mouse here and by
+                                    // keyboard through the combobox input above.
+                                    // eslint-disable-next-line jsx-a11y/click-events-have-key-events
+                                    <li
                                       key={result.userId}
-                                      onMouseDown={() => handleSelectUser(result)}
+                                      id={`share-result-${w.wheelId}-${i}`}
+                                      role="option"
+                                      aria-selected={i === activeResult}
+                                      // Keep focus in the input while clicking.
+                                      onMouseDown={(e) => e.preventDefault()}
+                                      onClick={() => handleSelectUser(result)}
+                                      onMouseEnter={() => setActiveResult(i)}
                                       style={{
                                         padding: "0.5rem 0.75rem",
                                         cursor: "pointer",
-                                        borderBottom: "1px solid rgba(255,255,255,0.05)",
+                                        borderBottom: "1px solid rgb(var(--tint-rgb) / 0.05)",
                                         fontSize: "0.85rem",
-                                        transition: "background 0.15s ease",
+                                        background: i === activeResult ? "rgb(var(--accent-rgb) / 0.15)" : "transparent",
                                       }}
-                                      onMouseEnter={(e) =>
-                                        (e.currentTarget.style.background =
-                                          "rgba(59,130,246,0.15)")
-                                      }
-                                      onMouseLeave={(e) =>
-                                        (e.currentTarget.style.background =
-                                          "transparent")
-                                      }
                                     >
                                       <div style={{ fontWeight: 500 }}>
                                         {result.fullName}{" "}
@@ -892,9 +935,9 @@ export default function WheelFeature() {
                                       >
                                         {result.email}
                                       </div>
-                                    </div>
+                                    </li>
                                   ))}
-                                </div>
+                                </ul>
                               )}
                             </>
                           )}
@@ -929,7 +972,7 @@ export default function WheelFeature() {
                             fontSize: "0.85rem",
                             color: shareMessage.startsWith("Error")
                               ? "var(--accent-pink)"
-                              : "#34d399",
+                              : "var(--success-text)",
                             margin: "0.5rem 0 0",
                           }}
                         >

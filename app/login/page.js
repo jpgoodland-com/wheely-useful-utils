@@ -109,7 +109,7 @@ function LoginForm() {
         <h2 className="text-center mt-4">Welcome Back</h2>
         
         <div style={{ marginTop: "2rem" }}>
-          <SocialLoginButtons />
+          <SocialLoginButtons next={nextPath} />
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: "1rem", margin: "1.5rem 0" }}>
@@ -152,13 +152,13 @@ function LoginForm() {
             />
           </div>
           
-          {displayError && <div className="form-error mb-4">{displayError}</div>}
+          {displayError && <div className="form-error mb-4" role="alert">{displayError}</div>}
 
           {/* Resend verification inline panel */}
           {showResend && (
             <div style={{
-              background: "rgba(59,130,246,0.08)",
-              border: "1px solid rgba(59,130,246,0.25)",
+              background: "rgb(var(--accent-rgb) / 0.08)",
+              border: "1px solid rgb(var(--accent-rgb) / 0.25)",
               borderRadius: "10px",
               padding: "1rem",
               marginBottom: "1rem",
@@ -186,7 +186,7 @@ function LoginForm() {
                 </button>
               </form>
               {resendMsg && (
-                <p style={{ fontSize: "0.8rem", marginTop: "0.5rem", color: "#34d399" }}>{resendMsg}</p>
+                <p style={{ fontSize: "0.8rem", marginTop: "0.5rem", color: "var(--success-text)" }}>{resendMsg}</p>
               )}
             </div>
           )}

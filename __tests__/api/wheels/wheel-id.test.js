@@ -1,310 +1,205 @@
-import { GET, DELETE, PUT } from '@/app/api/wheels/[id]/route'
-
-jest.mock('@/lib/dynamodb', () => ({
-  docClient: { send: jest.fn() },
-  TableNames: { Wheels: 'WheelApp_Wheels', Users: 'WheelApp_Users' },
-}))
-
-jest.mock('@/lib/email', () => ({
-  sendEmail: jest.fn().mockResolvedValue(undefined),
-}))
-
+/**
+ * GET/PUT/DELETE /api/wheels/:id over the real wheel and access stores.
+ */
+jest.mock('@/lib/dynamodb', () => {
+  const { createFakeDynamo } = require('@/__tests__/helpers/fakeDynamo')
+  return {
+    docClient: createFakeDynamo(),
+    TableNames: { Users: 'WheelApp_Users', Wheels: 'WheelApp_Wheels', Orgs: 'WheelApp_Orgs', Access: 'WheelApp_Access', Audit: 'WheelApp_Audit' },
+  }
+})
+jest.mock('@/lib/email', () => ({ sendEmail: jest.fn().mockResolvedValue(undefined) }))
 jest.mock('@/lib/session', () => ({ getSession: jest.fn() }))
 
 const { docClient } = require('@/lib/dynamodb')
 const { getSession } = require('@/lib/session')
+const { sendEmail } = require('@/lib/email')
+const { seedUser } = require('@/__tests__/helpers/users')
+const { GET, DELETE, PUT } = require('@/app/api/wheels/[id]/route')
 
-const ownerSession = { userId: 'owner1' }
-const collabSession = { userId: 'collab1' }
-const viewerSession = { userId: 'viewer1' }
-const strangerSession = { userId: 'stranger' }
+const WHEELS = 'WheelApp_Wheels'
+const ACCESS = 'WheelApp_Access'
+const WID = '00000000-0000-4000-8000-0000000000a1'
+const categories = [
+  { id: 'c1', name: 'Alpha', weight: 10, color: '#f00' },
+  { id: 'c2', name: 'Beta', weight: 10, color: '#0f0' },
+]
 
-const wheel = {
-  PK: 'WHEEL#wid1',
-  wheelId: 'wid1',
-  name: 'Test Wheel',
-  ownerId: 'owner1',
-  collaborators: ['collab1'],
-  viewers: ['viewer1'],
-  categories: [
-    { id: 'c1', name: 'Alpha', weight: 10, color: '#f00' },
-    { id: 'c2', name: 'Beta', weight: 10, color: '#0f0' },
-  ],
+const as = (userId) => getSession.mockResolvedValue(userId ? { userId, username: userId } : null)
+const params = (id = WID) => ({ params: Promise.resolve({ id }) })
+const req = (method, body) =>
+  new Request(`http://localhost/api/wheels/${WID}`, { method, headers: { 'content-type': 'application/json' }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) })
+const put = (body, id) => PUT(req('PUT', body), params(id))
+const wheelNow = () => docClient.get(WHEELS, `WHEEL#${WID}`)
+
+/** A legacy wheel (arrays, no version), as written before the access layer. */
+function seedLegacyWheel(fields = {}) {
+  docClient.put(WHEELS, { PK: `WHEEL#${WID}`, wheelId: WID, name: 'Test Wheel', ownerId: 'owner1', collaborators: ['collab1'], viewers: ['viewer1'], categories, ...fields })
 }
 
-function makeParams(id = 'wid1') {
-  return { params: Promise.resolve({ id }) }
-}
-
-function makeRequest(method, body) {
-  return new Request(`http://localhost/api/wheels/wid1`, {
-    method,
-    headers: { 'content-type': 'application/json' },
-    body: body ? JSON.stringify(body) : undefined,
-  })
-}
-
-beforeEach(() => jest.clearAllMocks())
-
-// ── GET ──────────────────────────────────────────────────────────────────────
+beforeEach(() => {
+  docClient.reset()
+  docClient.beforeSend = null
+  jest.clearAllMocks()
+  jest.spyOn(console, 'error').mockImplementation(() => {})
+  jest.spyOn(console, 'info').mockImplementation(() => {})
+  for (const name of ['owner1', 'collab1', 'viewer1', 'stranger', 'alice']) seedUser(docClient, { userId: name, username: name, firstName: name[0].toUpperCase() + name.slice(1), lastName: 'Test' })
+  seedLegacyWheel()
+})
+afterEach(() => jest.restoreAllMocks())
 
 describe('GET /api/wheels/[id]', () => {
-  it('happy path - owner can fetch wheel', async () => {
-    getSession.mockResolvedValue(ownerSession)
-    docClient.send.mockResolvedValue({ Item: wheel })
-
-    const res = await GET(makeRequest('GET'), makeParams())
+  it('returns the wheel, the role and the people it is shared with', async () => {
+    as('owner1')
+    const res = await GET(req('GET'), params())
     const body = await res.json()
-
     expect(res.status).toBe(200)
-    expect(body.wheelId).toBe('wid1')
+    expect(body).toMatchObject({ wheelId: WID, role: 'owner', collaborators: ['collab1'], viewers: ['viewer1'] })
+    expect(body.collaboratorDetails).toEqual([expect.objectContaining({ userId: 'collab1', fullName: 'Collab1 Test', email: 'collab1@example.com' })])
   })
 
-  it('collaborator can fetch wheel', async () => {
-    getSession.mockResolvedValue(collabSession)
-    docClient.send.mockResolvedValue({ Item: wheel })
-
-    const res = await GET(makeRequest('GET'), makeParams())
-    expect(res.status).toBe(200)
+  it('hides emails from people who can not change sharing', async () => {
+    for (const [user, role] of [['collab1', 'edit'], ['viewer1', 'view']]) {
+      as(user)
+      const body = await (await GET(req('GET'), params())).json()
+      expect(body.role).toBe(role)
+      expect([...body.collaboratorDetails, ...body.viewerDetails].every((p) => p.email === undefined)).toBe(true)
+    }
   })
 
-  it('viewer can fetch wheel', async () => {
-    getSession.mockResolvedValue(viewerSession)
-    docClient.send.mockResolvedValue({ Item: wheel })
-
-    const res = await GET(makeRequest('GET'), makeParams())
-    expect(res.status).toBe(200)
+  it('answers 404 to strangers, for missing wheels and for malformed ids, and 401 signed out', async () => {
+    as('stranger')
+    expect((await GET(req('GET'), params())).status).toBe(404)
+    as('owner1')
+    expect((await GET(req('GET'), params('00000000-0000-4000-8000-0000000000ff'))).status).toBe(404)
+    expect((await GET(req('GET'), params('WHEEL#x'))).status).toBe(404)
+    as(null)
+    expect((await GET(req('GET'), params())).status).toBe(401)
   })
 
-  it('returns 401 when not authenticated', async () => {
-    getSession.mockResolvedValue(null)
-    const res = await GET(makeRequest('GET'), makeParams())
-    expect(res.status).toBe(401)
-  })
-
-  it('returns 404 when wheel does not exist', async () => {
-    getSession.mockResolvedValue(ownerSession)
-    docClient.send.mockResolvedValue({ Item: undefined })
-
-    const res = await GET(makeRequest('GET'), makeParams())
-    expect(res.status).toBe(404)
-  })
-
-  it('returns 403 for a stranger', async () => {
-    getSession.mockResolvedValue(strangerSession)
-    docClient.send.mockResolvedValue({ Item: wheel })
-
-    const res = await GET(makeRequest('GET'), makeParams())
-    expect(res.status).toBe(403)
-  })
-
-  it('returns 500 on DB error', async () => {
-    getSession.mockResolvedValue(ownerSession)
-    docClient.send.mockRejectedValue(new Error('DB down'))
-
-    const res = await GET(makeRequest('GET'), makeParams())
-    expect(res.status).toBe(500)
+  it('leaves deleted accounts out of the people lists', async () => {
+    const { DeleteCommand } = require('@aws-sdk/lib-dynamodb')
+    await docClient.send(new DeleteCommand({ TableName: 'WheelApp_Users', Key: { PK: 'USER#viewer1' } }))
+    as('owner1')
+    expect((await (await GET(req('GET'), params())).json()).viewerDetails).toEqual([])
   })
 })
-
-// ── DELETE ────────────────────────────────────────────────────────────────────
 
 describe('DELETE /api/wheels/[id]', () => {
-  it('happy path - owner can delete wheel', async () => {
-    getSession.mockResolvedValue(ownerSession)
-    docClient.send
-      .mockResolvedValueOnce({ Item: wheel })  // GetCommand
-      .mockResolvedValueOnce({})               // DeleteCommand
-
-    const res = await DELETE(makeRequest('DELETE'), makeParams())
-    const body = await res.json()
-
+  it('lets the owner delete the wheel and its index rows', async () => {
+    as('owner1')
+    await put({ action: 'share', payload: { identifier: 'alice', role: 'viewer' } })
+    expect(docClient.items(ACCESS).length).toBeGreaterThan(0)
+    const res = await DELETE(req('DELETE'), params())
     expect(res.status).toBe(200)
-    expect(body.success).toBe(true)
+    expect(wheelNow()).toBeUndefined()
+    expect(docClient.items(ACCESS)).toEqual([])
   })
 
-  it('returns 401 when not authenticated', async () => {
-    getSession.mockResolvedValue(null)
-    const res = await DELETE(makeRequest('DELETE'), makeParams())
-    expect(res.status).toBe(401)
+  it('refuses collaborators (403) and strangers (404)', async () => {
+    as('collab1')
+    expect((await DELETE(req('DELETE'), params())).status).toBe(403)
+    as('stranger')
+    expect((await DELETE(req('DELETE'), params())).status).toBe(404)
+    expect(wheelNow()).toBeDefined()
   })
 
-  it('returns 404 when wheel does not exist', async () => {
-    getSession.mockResolvedValue(ownerSession)
-    docClient.send.mockResolvedValue({ Item: undefined })
-
-    const res = await DELETE(makeRequest('DELETE'), makeParams())
-    expect(res.status).toBe(404)
-  })
-
-  it('returns 403 when collaborator tries to delete', async () => {
-    getSession.mockResolvedValue(collabSession)
-    docClient.send.mockResolvedValue({ Item: wheel })
-
-    const res = await DELETE(makeRequest('DELETE'), makeParams())
-    expect(res.status).toBe(403)
-  })
-
-  it('returns 403 when stranger tries to delete', async () => {
-    getSession.mockResolvedValue(strangerSession)
-    docClient.send.mockResolvedValue({ Item: wheel })
-
-    const res = await DELETE(makeRequest('DELETE'), makeParams())
-    expect(res.status).toBe(403)
-  })
-
-  it('returns 500 on DB error', async () => {
-    getSession.mockResolvedValue(ownerSession)
-    docClient.send.mockRejectedValue(new Error('DB down'))
-
-    const res = await DELETE(makeRequest('DELETE'), makeParams())
+  it('hides internal errors behind a 500', async () => {
+    as('owner1')
+    docClient.beforeSend = () => {
+      throw new Error('DB down')
+    }
+    const res = await DELETE(req('DELETE'), params())
     expect(res.status).toBe(500)
+    expect((await res.json()).error).toBe('Internal Error')
   })
 })
 
-// ── PUT ───────────────────────────────────────────────────────────────────────
+describe('PUT updateCategories', () => {
+  const edited = [{ id: 'c1', name: 'Alpha', weight: 5, color: '#f00', selectedCount: 2 }, { name: 'New' }]
 
-describe('PUT /api/wheels/[id] - updateCategories', () => {
-  const newCats = [{ id: 'c3', name: 'Gamma', weight: 10, color: '#00f' }]
-
-  it('happy path - owner can update categories', async () => {
-    getSession.mockResolvedValue(ownerSession)
-    docClient.send
-      .mockResolvedValueOnce({ Item: wheel })
-      .mockResolvedValueOnce({})
-
-    const res = await PUT(makeRequest('PUT', { action: 'updateCategories', payload: newCats }), makeParams())
-    const body = await res.json()
-
-    expect(res.status).toBe(200)
-    expect(body.success).toBe(true)
+  it('lets owners and collaborators save, copying only known fields', async () => {
+    for (const user of ['owner1', 'collab1']) {
+      as(user)
+      expect((await put({ action: 'updateCategories', payload: [...edited, { name: 'X', weight: 1, isAdmin: true }] })).status).toBe(200)
+    }
+    const saved = wheelNow()
+    expect(saved.categories[0]).toEqual(edited[0])
+    expect(saved.categories[1]).toMatchObject({ name: 'New', weight: 10, color: '#ffffff', id: expect.any(String) })
+    expect(saved.categories[2].isAdmin).toBeUndefined()
+    expect(saved.version).toBe(2)
   })
 
-  it('collaborator can update categories', async () => {
-    getSession.mockResolvedValue(collabSession)
-    docClient.send
-      .mockResolvedValueOnce({ Item: wheel })
-      .mockResolvedValueOnce({})
-
-    const res = await PUT(makeRequest('PUT', { action: 'updateCategories', payload: newCats }), makeParams())
-    expect(res.status).toBe(200)
+  it('refuses viewers (403) and strangers (404) before validating anything', async () => {
+    as('viewer1')
+    expect((await put({ action: 'updateCategories', payload: edited })).status).toBe(403)
+    as('stranger')
+    expect((await put({ action: 'updateCategories', payload: 'nope' })).status).toBe(404)
+    expect(wheelNow().categories).toEqual(categories)
   })
 
-  it('viewer cannot update categories', async () => {
-    getSession.mockResolvedValue(viewerSession)
-    docClient.send.mockResolvedValue({ Item: wheel })
-
-    const res = await PUT(makeRequest('PUT', { action: 'updateCategories', payload: newCats }), makeParams())
-    expect(res.status).toBe(403)
+  it.each([
+    ['not an array', 'nope'],
+    ['too many', Array.from({ length: 51 }, () => ({ name: 'x' }))],
+    ['a long name', [{ name: 'x'.repeat(51) }]],
+    ['a bad weight', [{ name: 'x', weight: 0 }]],
+    ['a non-object', [null]],
+  ])('returns 400 for %s', async (_, payload) => {
+    as('owner1')
+    expect((await put({ action: 'updateCategories', payload })).status).toBe(400)
   })
 
-  it('returns 400 for unknown action', async () => {
-    getSession.mockResolvedValue(ownerSession)
-    docClient.send.mockResolvedValue({ Item: wheel })
-
-    const res = await PUT(makeRequest('PUT', { action: 'unknownAction', payload: {} }), makeParams())
-    expect(res.status).toBe(400)
-  })
-
-  it('returns 401 when not authenticated', async () => {
-    getSession.mockResolvedValue(null)
-    const res = await PUT(makeRequest('PUT', { action: 'updateCategories', payload: [] }), makeParams())
-    expect(res.status).toBe(401)
-  })
-
-  it('returns 404 when wheel not found', async () => {
-    getSession.mockResolvedValue(ownerSession)
-    docClient.send.mockResolvedValue({ Item: undefined })
-
-    const res = await PUT(makeRequest('PUT', { action: 'updateCategories', payload: [] }), makeParams())
-    expect(res.status).toBe(404)
-  })
-
-  it('returns 400 when payload is not an array', async () => {
-    getSession.mockResolvedValue(ownerSession)
-    docClient.send.mockResolvedValue({ Item: wheel })
-
-    const res = await PUT(makeRequest('PUT', { action: 'updateCategories', payload: 'not-an-array' }), makeParams())
-    expect(res.status).toBe(400)
-    const body = await res.json()
-    expect(body.error).toBe('Invalid data')
-  })
-
-  it('returns 400 when category name exceeds 50 characters', async () => {
-    getSession.mockResolvedValue(ownerSession)
-    docClient.send.mockResolvedValue({ Item: wheel })
-
-    const longNameCat = [{ id: 'c3', name: 'a'.repeat(51), weight: 10, color: '#00f' }]
-    const res = await PUT(makeRequest('PUT', { action: 'updateCategories', payload: longNameCat }), makeParams())
-    expect(res.status).toBe(400)
-    const body = await res.json()
-    expect(body.error).toBe('Category name exceeds 50 characters')
+  it('returns 400 for an unknown action and a prototype-key body, 413 when oversized', async () => {
+    as('owner1')
+    expect((await put({ action: 'explode' })).status).toBe(400)
+    expect((await PUT(new Request('http://localhost/x', { method: 'PUT', body: '{"__proto__":{"x":1},"action":"updateCategories"}' }), params())).status).toBe(400)
+    expect((await put({ action: 'updateCategories', payload: [{ name: 'x'.repeat(40_000) }] })).status).toBe(413)
   })
 })
 
-describe('PUT /api/wheels/[id] - share', () => {
-  it('happy path - owner can share with a user', async () => {
-    getSession.mockResolvedValue(ownerSession)
-    docClient.send
-      .mockResolvedValueOnce({ Item: wheel })                          // GetCommand (wheel)
-      .mockResolvedValueOnce({ Items: [{ PK: 'USER#newuser1', userId: 'newuser1', email: 'newuser@example.com', EmailOrUsername: 'newuser@example.com' }] })     // QueryCommand (find user)
-      .mockResolvedValueOnce({})                                       // UpdateCommand
-
-    const res = await PUT(
-      makeRequest('PUT', { action: 'share', payload: { identifier: 'newuser@example.com', role: 'viewer' } }),
-      makeParams()
-    )
-    const body = await res.json()
-
+describe('PUT share / unshare', () => {
+  it('shares with a user by username, emails them and audits it', async () => {
+    as('owner1')
+    const res = await put({ action: 'share', payload: { identifier: 'alice', role: 'collaborator' } })
     expect(res.status).toBe(200)
-    expect(body.success).toBe(true)
+    expect(wheelNow().access).toEqual({ collab1: 'edit', viewer1: 'view', alice: 'edit' })
+    expect(docClient.items(ACCESS).map((g) => g.principalKey).sort()).toEqual(['USER#alice', 'USER#collab1', 'USER#viewer1'])
+    expect(sendEmail).toHaveBeenCalledWith(expect.objectContaining({ to: 'alice@example.com', subject: 'A wheel has been shared with you!' }))
+    expect(docClient.items('WheelApp_Audit').map((a) => a.action)).toEqual(['access.shared'])
   })
 
-  it('returns 403 when collaborator tries to share', async () => {
-    getSession.mockResolvedValue(collabSession)
-    docClient.send.mockResolvedValue({ Item: wheel })
-
-    const res = await PUT(
-      makeRequest('PUT', { action: 'share', payload: { identifier: 'x@y.com', role: 'viewer' } }),
-      makeParams()
-    )
-    expect(res.status).toBe(403)
+  it('refuses collaborators (403) and strangers (404) before looking anyone up', async () => {
+    as('collab1')
+    expect((await put({ action: 'share', payload: { identifier: 'alice', role: 'viewer' } })).status).toBe(403)
+    as('stranger')
+    expect((await put({ action: 'share', payload: { identifier: 'nobody', role: 'bad' } })).status).toBe(404)
   })
 
-  it('returns 404 when target user not found', async () => {
-    getSession.mockResolvedValue(ownerSession)
-    docClient.send
-      .mockResolvedValueOnce({ Item: wheel })
-      .mockResolvedValueOnce({ Items: [] })
-
-    const res = await PUT(
-      makeRequest('PUT', { action: 'share', payload: { identifier: 'ghost@x.com', role: 'viewer' } }),
-      makeParams()
-    )
-    expect(res.status).toBe(404)
+  it('validates the identifier and role, and reports unknown people as 404', async () => {
+    as('owner1')
+    expect((await put({ action: 'share', payload: { identifier: '', role: 'viewer' } })).status).toBe(400)
+    expect((await put({ action: 'share', payload: { identifier: 'x'.repeat(101), role: 'viewer' } })).status).toBe(400)
+    expect((await put({ action: 'share', payload: { identifier: 'alice', role: 'owner' } })).status).toBe(400)
+    expect((await put({ action: 'share', payload: { identifier: 'nobody@example.com', role: 'viewer' } })).status).toBe(404)
   })
 
-  it('sends email when target user has an email', async () => {
-    getSession.mockResolvedValue(ownerSession)
-    docClient.send
-      .mockResolvedValueOnce({ Item: wheel })
-      .mockResolvedValueOnce({ Items: [{ PK: 'USER#newuser1', userId: 'newuser1', email: 'newuser@example.com', EmailOrUsername: 'newuser@example.com', username: 'newuser' }] })
-      .mockResolvedValueOnce({})
-
-    const res = await PUT(
-      makeRequest('PUT', { action: 'share', payload: { identifier: 'newuser@example.com', role: 'viewer' } }),
-      makeParams()
-    )
-    expect(res.status).toBe(200)
-    const { sendEmail } = require('@/lib/email')
-    expect(sendEmail).toHaveBeenCalled()
+  it('no longer finds people by full name (no user-table scans)', async () => {
+    as('owner1')
+    expect((await put({ action: 'share', payload: { identifier: 'Alice Test', role: 'viewer' } })).status).toBe(404)
+    expect(docClient.calls.some((c) => c.name === 'ScanCommand')).toBe(false)
   })
 
-  it('returns 500 on DB error', async () => {
-    getSession.mockResolvedValue(ownerSession)
-    docClient.send.mockRejectedValue(new Error('DB down'))
-
-    const res = await PUT(makeRequest('PUT', { action: 'updateCategories', payload: [] }), makeParams())
-    expect(res.status).toBe(500)
+  it('removes a person; collaborators may only remove themselves', async () => {
+    as('collab1')
+    expect((await put({ action: 'unshare', payload: { userId: 'viewer1' } })).status).toBe(403)
+    expect((await put({ action: 'unshare', payload: { userId: 'collab1' } })).status).toBe(200)
+    as('owner1')
+    expect((await put({ action: 'unshare', payload: { userId: 'viewer1' } })).status).toBe(200)
+    expect((await put({ action: 'unshare', payload: { userId: 'viewer1' } })).status).toBe(404)
+    expect((await put({ action: 'unshare', payload: {} })).status).toBe(400)
+    expect(wheelNow().access).toEqual({})
+    expect(docClient.items(ACCESS)).toEqual([])
+    as('viewer1')
+    expect((await GET(req('GET'), params())).status).toBe(404)
   })
 })

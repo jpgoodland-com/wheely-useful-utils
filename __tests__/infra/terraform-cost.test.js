@@ -63,9 +63,9 @@ describe('Infrastructure Cost Optimization Tests', () => {
       tables = getResourceBlocks(ddbContent, 'aws_dynamodb_table')
     })
 
-    it('defines all 3 expected application tables', () => {
+    it('defines all 8 expected application tables', () => {
       const tableNames = tables.map((t) => t.name)
-      expect(tableNames).toEqual(expect.arrayContaining(['users', 'wheels', 'coinflip', 'capacity_plans', 'audit']))
+      expect(tableNames).toEqual(expect.arrayContaining(['users', 'wheels', 'coinflip', 'capacity_plans', 'audit', 'orgs', 'access', 'metrics']))
     })
 
     it('configures every DynamoDB table with PAY_PER_REQUEST (On-Demand) billing mode', () => {
@@ -107,11 +107,23 @@ describe('Infrastructure Cost Optimization Tests', () => {
       expect(policyBlock).toContain('action = { type = "expire" }')
     })
 
-    it('limits retained tagged images to at most 3 revisions to control storage cost', () => {
+    it('retains at least 10 tagged release images for rollbacks while bounding storage cost', () => {
       const policyBlock = getResourceBlock(ecrContent, 'aws_ecr_lifecycle_policy', 'app')
       expect(policyBlock).not.toBeNull()
+      expect(policyBlock).toMatch(/tagStatus\s*=\s*"tagged"/)
       expect(policyBlock).toMatch(/countType\s*=\s*"imageCountMoreThan"/)
-      expect(policyBlock).toMatch(/countNumber\s*=\s*3/)
+      const counts = [...policyBlock.matchAll(/countType\s*=\s*"imageCountMoreThan"[\s\S]*?countNumber\s*=\s*(\d+)/g)]
+        .map((m) => Number(m[1]))
+      expect(counts).toHaveLength(1)
+      expect(counts[0]).toBeGreaterThanOrEqual(10)
+      expect(counts[0]).toBeLessThanOrEqual(25)
+    })
+
+    it('keeps the dedicated buildcache repository bounded to 1 image', () => {
+      const cachePolicy = getResourceBlock(ecrContent, 'aws_ecr_lifecycle_policy', 'buildcache')
+      expect(cachePolicy).not.toBeNull()
+      expect(cachePolicy).toMatch(/tagStatus\s*=\s*"untagged"[\s\S]*?countNumber\s*=\s*1/)
+      expect(cachePolicy).toMatch(/countType\s*=\s*"imageCountMoreThan"[\s\S]*?countNumber\s*=\s*1/)
     })
   })
 

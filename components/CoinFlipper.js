@@ -201,6 +201,12 @@ export const CoinFlipper = forwardRef(function CoinFlipper(
       >
         {Array.from({ length: slotCount }, (_, i) => {
           const angle = manual ? rotation : restAngle(sideAt(i));
+          // At rest, hide the face turned away from the viewer so the
+          // shown face never depends on backface-visibility, which WebKit-based
+          // renderers can ignore. Mid-toss both faces stay visible so the turn
+          // reads correctly.
+          const restClass =
+            manual || isFlipping ? "" : sideAt(i) === "heads" ? styles.restHeads : styles.restTails;
           return (
             <div
               key={i}
@@ -212,7 +218,7 @@ export const CoinFlipper = forwardRef(function CoinFlipper(
               <div className={styles.stage}>
                 <div className={styles.flight} data-part="flight">
                   <div
-                    className={`${styles.coin} ${manual ? styles.manual : ""}`}
+                    className={`${styles.coin} ${manual ? styles.manual : ""} ${restClass}`}
                     data-part="coin"
                     style={{ transform: `rotateX(${angle}deg)` }}
                   >

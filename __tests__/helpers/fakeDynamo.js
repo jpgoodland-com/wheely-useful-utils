@@ -14,6 +14,16 @@ function conditionHolds(item, { ConditionExpression, ExpressionAttributeNames = 
     case "attribute_exists(PK)":
       return !!item;
     default: {
+      const missing = /^attribute_not_exists\((#?\w+)\)$/.exec(ConditionExpression);
+      if (missing) {
+        const attr = missing[1].startsWith("#") ? ExpressionAttributeNames[missing[1]] : missing[1];
+        return !item || item[attr] === undefined;
+      }
+      const lt = /^(#?\w+) < (:\w+)$/.exec(ConditionExpression);
+      if (lt) {
+        const attr = lt[1].startsWith("#") ? ExpressionAttributeNames[lt[1]] : lt[1];
+        return !!item && item[attr] < ExpressionAttributeValues[lt[2]];
+      }
       // Single equality on a stored attribute, e.g. "passwordResetTokenHash = :h".
       const m = /^(#?\w+) = (:\w+)$/.exec(ConditionExpression);
       if (!m) throw new Error(`fakeDynamo: unsupported condition "${ConditionExpression}"`);
@@ -99,12 +109,18 @@ export function createFakeDynamo() {
       return { Responses, UnprocessedKeys: {} };
     },
 
+    // Supports "h = :h" and "h = :h AND begins_with(r, :p)" (names or #placeholders).
+    // Items are returned sorted by PK, like a range key on PK.
     QueryCommand: ({ TableName, KeyConditionExpression, ExpressionAttributeNames = {}, ExpressionAttributeValues }) => {
-      const m = /^(#?\w+) = (:\w+)$/.exec(KeyConditionExpression);
+      const m = /^(#?\w+) = (:\w+)(?: AND begins_with\((#?\w+), (:\w+)\))?$/.exec(KeyConditionExpression);
       if (!m) throw new Error(`fakeDynamo: unsupported key condition "${KeyConditionExpression}"`);
-      const attr = m[1].startsWith("#") ? ExpressionAttributeNames[m[1]] : m[1];
+      const name = (n) => (n.startsWith("#") ? ExpressionAttributeNames[n] : n);
       const value = ExpressionAttributeValues[m[2]];
-      return { Items: [...table(TableName).values()].filter((i) => i[attr] === value).map(clone) };
+      const prefix = m[3] ? ExpressionAttributeValues[m[4]] : null;
+      const items = [...table(TableName).values()]
+        .filter((i) => i[name(m[1])] === value && (prefix === null || String(i[name(m[3])] ?? "").startsWith(prefix)))
+        .sort((a, b) => (a.PK < b.PK ? -1 : a.PK > b.PK ? 1 : 0));
+      return { Items: items.map(clone) };
     },
 
     ScanCommand: ({ TableName }) => ({ Items: [...table(TableName).values()].map(clone) }),

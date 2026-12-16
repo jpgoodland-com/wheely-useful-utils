@@ -134,3 +134,43 @@ it("sends a recovery code as a recovery code", async () => {
   await waitFor(() => expect(screen.getByText("200")).toBeInTheDocument());
   expect(JSON.parse(global.fetch.mock.calls[1][1].body)).toEqual({ method: "recovery", code: "abcde-fghij" });
 });
+
+it("confirmIdentity({ purpose: 'session' }) opens the dialog on its own and resolves once confirmed", async () => {
+  const user = userEvent.setup();
+  let outcome;
+  function SessionHarness() {
+    const { confirmIdentity, reauthDialog } = useReauth();
+    return (
+      <>
+        <button onClick={async () => { outcome = await confirmIdentity({ purpose: "session" }); }}>Keep going</button>
+        {reauthDialog}
+      </>
+    );
+  }
+  global.fetch.mockResolvedValueOnce(reply(200, { success: true }));
+  render(<SessionHarness />);
+  await user.click(screen.getByRole("button", { name: "Keep going" }));
+  expect(screen.getByRole("dialog", { name: "Confirm it's you" })).toHaveTextContent("stay signed in for another 12 hours");
+  await user.type(screen.getByLabelText("Password"), "pw");
+  await user.click(screen.getByRole("button", { name: "Confirm" }));
+  await waitFor(() => expect(outcome).toBe(true));
+  expect(global.fetch).toHaveBeenCalledWith("/api/auth/reauth", expect.objectContaining({ method: "POST" }));
+});
+
+it("tells provider-only accounts to sign in again to stay signed in", async () => {
+  const user = userEvent.setup();
+  mockUser = { hasPassword: false, oauthProviders: ["google"] };
+  function SessionHarness() {
+    const { confirmIdentity, reauthDialog } = useReauth();
+    return (
+      <>
+        <button onClick={() => confirmIdentity({ purpose: "session" })}>Keep going</button>
+        {reauthDialog}
+      </>
+    );
+  }
+  render(<SessionHarness />);
+  await user.click(screen.getByRole("button", { name: "Keep going" }));
+  expect(screen.getByText("Sign in again with your provider to stay signed in.")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Continue with Google" })).toHaveAttribute("href", `/api/auth/oauth/google?next=${encodeURIComponent("/settings/account")}`);
+});

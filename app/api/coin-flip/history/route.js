@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getSession } from "@/lib/session";
 import { clearHistory } from "@/lib/coinStore";
+import { logError } from "@/lib/errorLog";
 
 export async function DELETE() {
   try {
@@ -10,7 +11,7 @@ export async function DELETE() {
     await clearHistory(session.userId);
     return NextResponse.json({ success: true });
   } catch (error) {
-    console.error("DELETE coin-flip history error", error);
+    logError("delete_coin_flip_history_failed", error);
     return NextResponse.json({ error: "Internal Error" }, { status: 500 });
   }
 }

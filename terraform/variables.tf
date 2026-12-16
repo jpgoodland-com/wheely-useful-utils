@@ -21,9 +21,9 @@ variable "hosted_zone_id" {
 }
 
 variable "image_tag" {
-  description = "ECR image tag to deploy"
+  description = "Bootstrap ECR image tag for initial task definition creation; CI deploys immutable commit-SHA tags via deploy.yml"
   type        = string
-  default     = "latest"
+  default     = "bootstrap"
 }
 
 variable "task_cpu" {
@@ -138,4 +138,23 @@ variable "waf_requests_per_5min" {
   description = "Per-IP limit on all requests at the WAF, per 5 minutes"
   type        = number
   default     = 3000
+}
+
+# ── GitHub Actions OIDC deploy role (iam.tf) ──────────────────────────────────
+variable "github_repository" {
+  description = "GitHub repository (owner/repo) allowed to assume the ECS deploy role; terraform.yml passes the repository it runs in"
+  type        = string
+
+  # The value goes into the OIDC `sub` condition; a wildcard or missing owner
+  # would widen or break who can assume the deploy role.
+  validation {
+    condition     = can(regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", var.github_repository))
+    error_message = "github_repository must be \"owner/repo\" with no wildcards."
+  }
+}
+
+variable "create_github_oidc_provider" {
+  description = "Create the GitHub Actions OIDC provider in IAM; set to false if this AWS account already has one"
+  type        = bool
+  default     = true
 }

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getSession } from "@/lib/session";
 import { getPrimaryUser, reauthPasskeyOptions } from "@/lib/mfa/store";
+import { logError } from "@/lib/errorLog";
 
 /** POST /api/auth/reauth/passkey-options: WebAuthn options to confirm it's you. */
 export async function POST(req) {
@@ -11,7 +12,7 @@ export async function POST(req) {
     if (!user?.webauthnCredentials?.length) return NextResponse.json({ error: "No passkeys are set up." }, { status: 404 });
     return NextResponse.json(await reauthPasskeyOptions(session.sessionId, user, req));
   } catch (e) {
-    console.error("Reauth passkey options error:", e?.message);
+    logError("reauth_passkey_options_failed", e);
     return NextResponse.json({ error: "Internal Error" }, { status: 500 });
   }
 }
